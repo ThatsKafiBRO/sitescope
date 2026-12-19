@@ -1,0 +1,141 @@
+import pytest
+
+from sitescope.app.pipeline import run_rules
+from sitescope.core.models import (
+    Category,
+    PageSnapshot,
+    RuleResult,
+    SiteRef,
+    SiteSnapshot,
+)
+from sitescope.core.rules import registry
+from sitescope.core.rules.base import Need, RuleContext, Scope
+
+HOME = "https://example.com/"
+ABOUT = "https://example.com/about"
+
+
+@pytest.fixture(autouse=True)
+def empty_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry.load_rules()  # real rules import now, not into the patched dict
+    monkeypatch.setattr(registry, "_rules", {})
+
+
+def _page(url: str) -> PageSnapshot:
+    return PageSnapshot(
+        url=url, final_url=url, status=200, redirect_chain=[], headers={}, html=""
+    )
+
+
+SNAPSHOT = SiteSnapshot(
+    site=SiteRef(host="example.com", start_url=HOME),
+    pages=[_page(HOME), _page(ABOUT)],
+)
+
+
+def _result(rule_id: str, ctx: RuleContext, ratio: float = 1.0) -> RuleResult:
+    return RuleResult(
+        rule_id=rule_id,
+        page_url=ctx.page.url if ctx.page else None,
+        status="scored",
+        ratio=ratio,
+        measured={},
+        explanation="fake",
+        findings=[],
+    )
+
+
+class PageRule:
+    id = "X1"
+    title = "Fake page rule"
+    category: Category = "A"
+    scope: Scope = "page"
+    needs: frozenset[Need] = frozenset({Need.DOM})
+
+    async def evaluate(self, ctx: RuleContext) -> RuleResult:
+        return _result(self.id, ctx)
+
+
+class SiteRule:
+    id = "X2"
+    title = "Fake site rule"
+    category: Category = "B"
+    scope: Scope = "site"
+    needs: frozenset[Need] = frozenset()
+
+    async def evaluate(self, ctx: RuleContext) -> RuleResult:
+        assert ctx.site is SNAPSHOT
+        return _result(self.id, ctx)
+
+
+class BrokenRule(PageRule):
+    id = "X3"
+
+    async def evaluate(self, ctx: RuleContext) -> RuleResult:
+        raise RuntimeError("boom")
+
+
+class ParamRule(PageRule):
+    id = "X4"
+
+    async def evaluate(self, ctx: RuleContext) -> RuleResult:
+        ratio = ctx.params["ratio"]
+        assert isinstance(ratio, float)
+        return _result(self.id, ctx, ratio)
+
+
+async def test_a_registered_rule_goes_through_the_pipeline() -> None:
+    registry.register(PageRule)
+
+    results = await run_rules(SNAPSHOT, ["A"])
+
+    assert [(r.rule_id, r.page_url, r.status) for r in results] == [
+        ("X1", HOME, "scored"),
+        ("X1", ABOUT, "scored"),
+    ]
+
+
+async def test_page_rules_run_per_page_and_site_rules_once_afterwards() -> None:
+    registry.register(SiteRule)
+    registry.register(PageRule)
+
+    results = await run_rules(SNAPSHOT, ["A", "B"])
+
+    assert [(r.rule_id, r.page_url) for r in results] == [
+        ("X1", HOME),
+        ("X1", ABOUT),
+        ("X2", None),
+    ]
+
+
+async def test_rules_outside_the_selected_categories_do_not_run() -> None:
+    registry.register(PageRule)
+    registry.register(SiteRule)
+
+    results = await run_rules(SNAPSHOT, ["B"])
+
+    assert [r.rule_id for r in results] == ["X2"]
+
+
+async def test_a_raising_rule_is_marked_error_and_the_rest_still_run() -> None:
+    registry.register(BrokenRule)
+    registry.register(PageRule)
+
+    results = await run_rules(SNAPSHOT, ["A"])
+
+    assert [(r.rule_id, r.page_url, r.status, r.ratio) for r in results] == [
+        ("X3", HOME, "error", None),
+        ("X1", HOME, "scored", 1.0),
+        ("X3", ABOUT, "error", None),
+        ("X1", ABOUT, "scored", 1.0),
+    ]
+    assert "RuntimeError" in results[0].explanation
+    assert results[0].findings == []
+
+
+async def test_each_rule_gets_its_own_profile_parameters() -> None:
+    registry.register(ParamRule)
+
+    results = await run_rules(SNAPSHOT, ["A"], {"X4": {"ratio": 0.5}, "X1": {}})
+
+    assert [r.ratio for r in results] == [0.5, 0.5]
