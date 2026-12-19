@@ -1,0 +1,31 @@
+"""Runtime settings, read from SITESCOPE_* environment variables and .env."""
+
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LLMMode = Literal["off", "mock", "gemini", "claude", "auto"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="SITESCOPE_", env_file=".env", extra="ignore"
+    )
+
+    database_url: str = "sqlite+aiosqlite:///sitescope.db"
+
+    # "off" by default so a fresh checkout never calls an AI provider.
+    llm: LLMMode = "off"
+    gemini_api_key: SecretStr = SecretStr("")
+    anthropic_api_key: SecretStr = SecretStr("")
+    pagespeed_api_key: SecretStr = SecretStr("")
+
+    # Starting values from the architecture document.
+    max_pages_anonymous: int = 5
+    max_pages_member: int = 15
+    page_timeout_seconds: int = 15
+    member_audit_timeout_seconds: int = 480
+
+    # Tests only: lets the address guard reach local fixture sites.
+    allow_private_hosts: bool = False
