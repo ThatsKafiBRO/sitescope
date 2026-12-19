@@ -1,0 +1,71 @@
+{
+  "request": {
+    "url": "https://www.example.com/",
+    "categories": ["A", "B", "D"],
+    "viewport": "mobile"
+  },
+  "site": {
+    "host": "example.com",
+    "start_url": "https://www.example.com/"
+  },
+  "plan": {
+    "pages": ["https://www.example.com/", "https://www.example.com/iletisim"],
+    "robots_txt": "User-agent: *\nDisallow: /admin/\n"
+  },
+  "scorecard": {
+    "score": 10.0,
+    "max_score": 15.0,
+    "categories": [
+      { "category": "A", "score": 2.5, "max_score": 5.0 },
+      { "category": "B", "score": 5.0, "max_score": 5.0 },
+      { "category": "D", "score": 2.5, "max_score": 5.0 }
+    ],
+    "rules": [
+      { "rule_id": "A1", "status": "scored", "ratio": 0.5, "weight": 5.0, "score": 2.5 },
+      { "rule_id": "A3", "status": "not_applicable", "ratio": null, "weight": 5.0, "score": 0.0 },
+      { "rule_id": "B1", "status": "scored", "ratio": 1.0, "weight": 5.0, "score": 5.0 },
+      { "rule_id": "D2", "status": "scored", "ratio": 0.5, "weight": 5.0, "score": 2.5 }
+    ],
+    "pages": [
+      { "url": "https://www.example.com/", "score": 9.0, "max_score": 15.0 },
+      { "url": "https://www.example.com/iletisim", "score": 12.0, "max_score": 15.0 }
+    ]
+  },
+  "findings": [
+    {
+      "rule_id": "A1",
+      "severity": "serious",
+      "page_url": "https://www.example.com/",
+      "message": "Görselin metin alternatifi yok.",
+      "selector": "main > img:nth-of-type(2)",
+      "snippet": "<img src=\"/img/kampanya.png\">"
+    },
+    {
+      "rule_id": "A1",
+      "severity": "serious",
+      "page_url": "https://www.example.com/iletisim",
+      "message": "Görselin metin alternatifi yok.",
+      "selector": "footer img.logo",
+      "snippet": "<img class=\"logo\" src=\"/img/logo.svg\">"
+    },
+    {
+      "rule_id": "D2",
+      "severity": "moderate",
+      "page_url": "https://www.example.com/",
+      "message": "Content-Security-Policy başlığı gönderilmiyor.",
+      "header": "Content-Security-Policy"
+    },
+    {
+      "rule_id": "D2",
+      "severity": "moderate",
+      "page_url": "https://www.example.com/",
+      "message": "Betik bütünlük denetimi olmadan başka bir kaynaktan yükleniyor.",
+      "resource_url": "https://cdn.example.net/widget.js"
+    }
+  ],
+  "ai_outputs": {},
+  "versions": {
+    "engine": "0.1.0",
+    "profile": "default"
+  }
+}
