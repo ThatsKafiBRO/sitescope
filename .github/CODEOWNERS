@@ -1,0 +1,46 @@
+# Module ownership from the "Beş rol" table in docs/architecture.md.
+# The last matching pattern wins, so exceptions come after the general rule.
+
+# 1. Core and orchestration
+/sitescope/core/models.py     @ThatsKafiBRO
+/sitescope/core/scoring.py    @ThatsKafiBRO
+/sitescope/app/pipeline.py    @ThatsKafiBRO
+/sitescope/app/jobs.py        @ThatsKafiBRO
+/sitescope/app/quotas.py      @ThatsKafiBRO
+/sitescope/web/api.py         @ThatsKafiBRO
+/sitescope/web/events.py      @ThatsKafiBRO
+/sitescope/adapters/storage/  @ThatsKafiBRO
+/sitescope/ports/             @ThatsKafiBRO
+/sitescope/main.py            @ThatsKafiBRO
+/sitescope/cli.py             @ThatsKafiBRO
+
+# 2. Page collection and crawling
+/sitescope/adapters/browser/  @huseyin-tutak
+/sitescope/adapters/http/     @huseyin-tutak
+/sitescope/adapters/perflab/  @huseyin-tutak
+/sitescope/core/crawl.py      @huseyin-tutak
+/sitescope/core/urlguard.py   @huseyin-tutak
+/tests/fixtures/sites/        @huseyin-tutak
+
+# 3. Rules and profiles
+/sitescope/core/rules/        @Zmly
+/sitescope/core/profile.py    @Zmly
+/sitescope/profiles/          @Zmly
+
+# 4. AI and report (ports/llm.py and rules E1, E2, E4 override the patterns above)
+/sitescope/ports/llm.py       @melihdgzl
+/sitescope/adapters/llm/      @melihdgzl
+/sitescope/app/tasks/         @melihdgzl
+/sitescope/core/rules/e1.py   @melihdgzl
+/sitescope/core/rules/e2.py   @melihdgzl
+/sitescope/core/rules/e4.py   @melihdgzl
+/sitescope/adapters/report/   @melihdgzl
+/eval/                        @melihdgzl
+
+# 5. Accounts and interface
+/sitescope/web/auth.py        @murseldbbg
+/sitescope/adapters/mail/     @murseldbbg
+/sitescope/web/pages.py       @murseldbbg
+/sitescope/web/templates/     @murseldbbg
+/sitescope/web/static/        @murseldbbg
+/README.md                    @murseldbbg
