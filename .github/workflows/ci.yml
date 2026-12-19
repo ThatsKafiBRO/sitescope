@@ -1,0 +1,75 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Raised to 70 once the code base is complete.
+  COV_MIN: "0"
+  # No paid AI calls and no requests to real sites in CI.
+  SITESCOPE_LLM: "off"
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Until the package skeleton lands there is no pyproject.toml: every
+      # Python step is skipped and the job still finishes green.
+      - name: Install uv
+        if: hashFiles('pyproject.toml') != ''
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: hashFiles('pyproject.toml') != ''
+        run: uv sync --frozen
+
+      - name: Detect optional tooling
+        id: detect
+        if: hashFiles('pyproject.toml') != ''
+        run: |
+          if [ -f .importlinter ] || grep -q '^\[tool\.importlinter' pyproject.toml; then
+            echo "importlinter=true" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -q '^name = "playwright"$' uv.lock; then
+            echo "playwright=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache Playwright browsers
+        if: steps.detect.outputs.playwright == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      - name: Install Playwright Chromium
+        if: steps.detect.outputs.playwright == 'true'
+        run: uv run playwright install --with-deps chromium
+
+      - name: ruff check
+        if: hashFiles('pyproject.toml') != ''
+        run: uv run ruff check .
+
+      - name: ruff format
+        if: hashFiles('pyproject.toml') != ''
+        run: uv run ruff format --check .
+
+      - name: lint-imports
+        if: steps.detect.outputs.importlinter == 'true'
+        run: uv run lint-imports
+
+      - name: mypy
+        if: hashFiles('pyproject.toml') != ''
+        run: uv run mypy sitescope
+
+      - name: pytest
+        if: hashFiles('pyproject.toml') != ''
+        run: uv run pytest --cov=sitescope --cov-report=term-missing --cov-fail-under="$COV_MIN"
