@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+
+# Settings and secrets
+.env
+
+# Local database
+*.db
+
+# Test output
+.coverage
+htmlcov/
+test-results/
