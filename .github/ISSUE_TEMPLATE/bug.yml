@@ -1,0 +1,38 @@
+name: Hata
+description: Beklenenden farklı çalışan bir davranış
+title: "[Hata] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Belirteç, şifre, API anahtarı gibi gizli değerleri buraya yapıştırmayın.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Adımlar
+      description: Hatayı yeniden üretmek için sırayla yapılanlar.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Beklenen
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Gerçekleşen
+      description: Hata iletisi ya da log varsa ekleyin.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Ortam
+      description: Sürüm ya da commit, işletim sistemi, Python sürümü, tarayıcı; yerel mi yayın mı.
+    validations:
+      required: true

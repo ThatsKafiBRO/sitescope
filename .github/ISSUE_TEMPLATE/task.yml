@@ -1,0 +1,53 @@
+name: Görev
+description: Yol haritasındaki bir görev (bir dilimde, tek sahipli, tamamlanma koşulu belli)
+title: "[Yxx] "
+labels: ["type:task"]
+body:
+  - type: input
+    id: task-id
+    attributes:
+      label: Görev kimliği
+      placeholder: Y07
+    validations:
+      required: true
+  - type: dropdown
+    id: slice
+    attributes:
+      label: Dilim
+      options:
+        - D0 (v0.1.0)
+        - D1 (v0.2.0)
+        - D2 (v0.3.0)
+        - D3 (v0.4.0)
+        - D4 (v0.5.0)
+        - D5 (v0.6.0)
+        - D6 (v0.7.0)
+        - D7 (v1.0.0)
+    validations:
+      required: true
+  - type: dropdown
+    id: owner
+    attributes:
+      label: Sahip
+      description: Issue ayrıca bu kişiye atanır.
+      options:
+        - Duhan Kaan Şenol
+        - Hüseyin Tutak
+        - Yılmaz Şanlı
+        - Melih Adıgüzel
+        - Mürsel Debbağ
+    validations:
+      required: true
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Tamamlanma koşulu
+      description: Görevin bittiği nasıl anlaşılır? Denetlenebilir maddeler yazın.
+    validations:
+      required: true
+  - type: input
+    id: depends-on
+    attributes:
+      label: Bağımlı olduğu
+      description: Önce bitmesi gereken görevler ya da issue'lar (yoksa boş bırakın).
+      placeholder: "Y01, #12"
