@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>{{BASE_URL}}/</loc></url>
+  <url><loc>{{BASE_URL}}/hakkimizda.html</loc></url>
+  <url><loc>{{BASE_URL}}/hizmetler.html</loc></url>
+  <url><loc>{{BASE_URL}}/iletisim.html</loc></url>
+  <url><loc>{{BASE_URL}}/gizlilik.html</loc></url>
+</urlset>
