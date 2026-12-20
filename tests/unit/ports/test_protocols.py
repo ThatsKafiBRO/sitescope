@@ -11,6 +11,7 @@ from sitescope.core.models import (
     PerfMetrics,
     Viewport,
 )
+from sitescope.core.rules.base import Need
 from sitescope.ports.browser import Browser, BrowserSession
 from sitescope.ports.http import Http, HttpText
 from sitescope.ports.mailer import Mailer
@@ -19,7 +20,9 @@ from sitescope.ports.storage import Session, Storage, User
 
 
 class FakeBrowser:
-    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
+    async def open_context(
+        self, viewport: Viewport = "mobile", collect: frozenset[Need] | None = None
+    ) -> BrowserSession:
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:

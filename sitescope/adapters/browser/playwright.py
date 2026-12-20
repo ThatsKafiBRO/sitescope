@@ -43,6 +43,7 @@ from sitescope.core.models import (
     TapTarget,
     Viewport,
 )
+from sitescope.core.rules.base import Need
 from sitescope.core.urlguard import Reason, check_address, normalize
 from sitescope.ports.browser import BrowserSession
 
@@ -276,6 +277,8 @@ class PlaywrightSession:
     """The isolated context of one audit and the pages that hit the time limit in it."""
 
     context: BrowserContext
+    # False when no rule of the audit reads the accessibility scan or the focus walk.
+    accessibility: bool = True
     partial_urls: list[str] = field(default_factory=list)
     # Requests and sockets the guard cancelled while the current page was collected.
     blocked: list[str] = field(default_factory=list)
@@ -339,8 +342,14 @@ class PlaywrightBrowser:
         self._relay_server: asyncio.Server | None = None
         self._chromium: Chromium | None = None
 
-    async def open_context(self, viewport: Viewport = "mobile") -> PlaywrightSession:
-        """Open the isolated context of one audit; the browser starts on first use."""
+    async def open_context(
+        self, viewport: Viewport = "mobile", collect: frozenset[Need] | None = None
+    ) -> PlaywrightSession:
+        """Open the isolated context of one audit; the browser starts on first use.
+
+        Without ``Need.AXE`` in ``collect`` axe is not put on the pages and the focus
+        walk is not made: the accessibility rules are their only readers.
+        """
         chromium = await self._running()
         assert self._playwright
         device = dict(self._playwright.devices[_DEVICES[viewport]])
@@ -354,7 +363,9 @@ class PlaywrightBrowser:
         )
         await context.add_init_script(_PERF_OBSERVERS)
         await context.add_init_script(_NO_PEER_CONNECTIONS)
-        session = PlaywrightSession(context)
+        session = PlaywrightSession(
+            context, accessibility=collect is None or Need.AXE in collect
+        )
 
         def record(request: Request) -> None:
             if _BLOCKED in (request.failure or ""):
@@ -696,10 +707,11 @@ class PlaywrightBrowser:
         # After the document is read, so nothing axe does can show up in the HTML.
         violations: list[AxeViolation] | None = None
         try:
-            async with asyncio.timeout(self._timeout):
-                await page.evaluate(_AXE_SOURCE)
-                found = await page.evaluate(_RUN_AXE)
-            violations = [AxeViolation.model_validate(entry) for entry in found]
+            if session.accessibility:
+                async with asyncio.timeout(self._timeout):
+                    await page.evaluate(_AXE_SOURCE)
+                    found = await page.evaluate(_RUN_AXE)
+                violations = [AxeViolation.model_validate(entry) for entry in found]
         except (TimeoutError, PlaywrightError, ValidationError) as error:
             # The page is kept; None tells the rules that accessibility was not checked.
             logger.warning(
@@ -728,7 +740,9 @@ class PlaywrightBrowser:
                 url,
                 type(error).__name__,
             )
-        focus_checks = await self._focus_walk(page, url)
+        focus_checks = (
+            await self._focus_walk(page, url) if session.accessibility else None
+        )
         notes: list[CollectionNote] = []
         if cut_short:
             notes.append("partial_load")

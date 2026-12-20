@@ -4,6 +4,7 @@ from pathlib import Path
 
 from sitescope.adapters.browser.challenge import NOT_ALLOWED, is_bot_challenge
 from sitescope.core.models import PageSnapshot, Viewport
+from sitescope.core.rules.base import Need
 from sitescope.ports.browser import BrowserSession
 
 
@@ -16,8 +17,10 @@ class FakeBrowser:
         )
         self._pages = {page.url: page for page in recorded}
 
-    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
-        """Recorded snapshots are the same in every viewport; it is accepted and unused."""
+    async def open_context(
+        self, viewport: Viewport = "mobile", collect: frozenset[Need] | None = None
+    ) -> BrowserSession:
+        """Recorded snapshots are the same whatever is asked for; both are unused."""
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
