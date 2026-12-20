@@ -32,7 +32,7 @@ Ekibin kararı (4 Aralık 2026). "Kesin" mimari belgeden ya da ekip kararından 
 |---|---|---|
 | Playwright ve Chromium | Sayfaları gerçek tarayıcıda açma, PDF üretimi | Kesin |
 | axe-core | Erişilebilirlik bulguları | Kesin |
-| httpx | robots.txt, site haritası, bağlantı kontrolü, yoklamalar | Kesin |
+| httpx2 | robots.txt, site haritası, bağlantı kontrolü, yoklamalar ([ADR-0002](adr/0002-httpx2.md)) | Kesin |
 | PageSpeed Insights servisi | Süre ölçümleri (C1 ve C2) | Kesin |
 | selectolax ya da BeautifulSoup | İşlenmiş HTML'i ayrıştırma | Öneri |
 | Python'un robotparser modülü | robots.txt kurallarını yorumlama | Öneri |
@@ -61,7 +61,7 @@ Ekibin kararı (4 Aralık 2026). "Kesin" mimari belgeden ya da ekip kararından 
 | Araç | Ne için | Karar |
 |---|---|---|
 | pytest, pytest-asyncio, pytest-cov | Testler ve kapsam ölçümü | Kesin |
-| respx | Testlerde HTTP isteklerini taklit etme | Öneri |
+| respx | Testlerde HTTP isteklerini taklit etme (httpx2 ile takma ad üzerinden, [ADR-0002](adr/0002-httpx2.md)) | Öneri |
 | ruff | Biçim ve kod denetimi | Kesin |
 | import-linter | Katman kuralını zorlama: core hiçbir şeyi içe aktaramaz | Kesin |
 | mypy | Tip denetimi | Öneri |

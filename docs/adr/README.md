@@ -6,7 +6,8 @@ Karar kaydı (ADR), mimariyi ya da yığını etkileyen bir seçimi, o günkü g
 
 | No | Başlık | Durum |
 |---|---|---|
-| [0001](0001-teknoloji-yigini.md) | Teknoloji yığını | Kabul edildi |
+| [0001](0001-teknoloji-yigini.md) | Teknoloji yığını | Kabul edildi (httpx seçiminin yerini 0002 aldı) |
+| [0002](0002-httpx2.md) | httpx yerine httpx2 | Kabul edildi |
 
 ## Ne zaman yeni kayıt açılır
 
