@@ -24,7 +24,8 @@ def test_flawed_site_scorecard_over_plain_http(
 
     card = audit.scorecard
     # A plain HTTP audit has no axe result for the accessibility rules, and neither
-    # a PageSpeed reading nor a resource list for the performance rules.
+    # a PageSpeed reading nor a resource list for the performance rules. It reads
+    # no cookies (D3), and mixed content (D4) is measured on HTTPS pages only.
     assert {r.rule_id for r in card.rules if r.status == "not_applicable"} == {
         "A1",
         "A2",
@@ -36,6 +37,8 @@ def test_flawed_site_scorecard_over_plain_http(
         "C3",
         "C4",
         "C5",
+        "D3",
+        "D4",
     }
     scores = {
         rule.rule_id: (rule.status, rule.score)
@@ -44,14 +47,17 @@ def test_flawed_site_scorecard_over_plain_http(
     }
     # B1: long title, no description. D1: no redirect, no HSTS, no HTTPS to check.
     # B3: no share description. B2 and B4 find nothing wrong in what was collected.
+    # D2 and D5: the sample site sends the four headers and discloses no version.
     assert scores == {
         "B1": ("scored", 0.0),
         "B2": ("scored", 6.0),
         "B3": ("scored", 3.0),
         "B4": ("scored", 5.0),
         "D1": ("scored", 0.0),
+        "D2": ("scored", 6.0),
+        "D5": ("scored", 2.0),
     }
-    assert (card.score, card.max_score) == (14.0, 26.0)
+    assert (card.score, card.max_score) == (22.0, 34.0)
     assert audit.plan.pages == [fixture_sites["flawed"] + "/"]
     assert {finding.rule_id for finding in audit.findings} == {"B1", "B3", "D1"}
 
@@ -69,8 +75,10 @@ def test_good_site_earns_b1_in_full_and_the_hsts_item_of_d1(
         "B3": 4.0,
         "B4": 5.0,
         "D1": pytest.approx(2.0),
+        "D2": 6.0,
+        "D5": 2.0,
     }
-    assert card.max_score == 26.0
+    assert card.max_score == 34.0
 
 
 def test_scorecard_table_lists_both_rules_and_the_total(
@@ -79,7 +87,7 @@ def test_scorecard_table_lists_both_rules_and_the_total(
     result = runner.invoke(app, ["audit", fixture_sites["flawed"]], env=LOCAL)
 
     assert result.exit_code == 0, result.output
-    assert "14.0 / 26.0" in result.stdout
+    assert "22.0 / 34.0" in result.stdout
     assert "B1" in result.stdout and "D1" in result.stdout
     assert "Strict-Transport-Security" in result.stdout  # findings carry evidence
 

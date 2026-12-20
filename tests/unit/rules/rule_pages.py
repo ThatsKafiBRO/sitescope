@@ -63,6 +63,13 @@ async def evaluate_page(
     return await rule.evaluate(RuleContext(site=site, page=page, params=params))
 
 
+async def evaluate_snapshot(rule: Rule, page: PageSnapshot) -> RuleResult:
+    """Run a page rule on a ready snapshot with the default profile's parameters."""
+    site = SiteSnapshot(site=SiteRef(host="example.com", start_url=URL), pages=[page])
+    params = load_profile().params[rule.id]
+    return await rule.evaluate(RuleContext(site=site, page=page, params=params))
+
+
 def page_snapshot(
     url: str, html: str, headers: dict[str, str] | None = None
 ) -> PageSnapshot:
