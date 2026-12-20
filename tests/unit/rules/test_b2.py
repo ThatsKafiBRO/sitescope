@@ -30,7 +30,9 @@ def test_b2_registers_as_a_site_rule_of_the_seo_category() -> None:
 async def test_good_site_satisfies_every_measured_item() -> None:
     page = page_snapshot(URL, site_page("good"))
 
-    result = await evaluate_site(B2(), [page], SITEMAP, _links(4, 0))
+    result = await evaluate_site(
+        B2(), [page], SITEMAP, _links(4, 0), robots_txt_found=True
+    )
 
     assert result.rule_id == "B2"
     assert result.page_url is None
@@ -38,7 +40,26 @@ async def test_good_site_satisfies_every_measured_item() -> None:
     assert result.ratio == 1.0
     assert result.findings == []
     assert result.measured["items_total"] == 5
-    # The snapshot does not carry robots.txt, so that item is never judged.
+    assert result.measured["items_measured"] == 5
+    assert "robots.txt: sağlandı" in result.explanation
+
+
+async def test_a_site_without_robots_txt_loses_that_item_with_evidence() -> None:
+    result = await evaluate_site(
+        B2(), [GOOD], SITEMAP, _links(4, 0), robots_txt_found=False
+    )
+
+    assert result.ratio == pytest.approx(4 / 5)
+    assert "robots.txt: sağlanmadı" in result.explanation
+    assert [(f.page_url, f.resource_url) for f in result.findings] == [
+        (URL, f"{URL}robots.txt")
+    ]
+
+
+async def test_robots_txt_that_was_not_asked_for_leaves_the_count() -> None:
+    result = await evaluate_site(B2(), [GOOD], SITEMAP, _links(4, 0))
+
+    assert result.ratio == 1.0
     assert result.measured["items_measured"] == 4
     assert "robots.txt: ölçülemedi" in result.explanation
 

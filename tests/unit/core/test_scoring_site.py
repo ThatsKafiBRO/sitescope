@@ -23,6 +23,8 @@ Before the C1 and C2 measurements arrive the card holds A1, A3 and D1 only:
 Every number is exact in binary, so == is safe.
 """
 
+import pytest
+
 from sitescope.core.models import (
     CategoryScore,
     PageScore,
@@ -133,3 +135,35 @@ def test_without_a_start_page_every_page_counts_once() -> None:
     assert score_rule("A1", a1, PROFILE) == RuleScore(
         rule_id="A1", status="scored", ratio=0.5, weight=5, score=2.5
     )
+
+
+def _b1(pages: int, site_ratio: float | None) -> list[RuleResult]:
+    urls = [START, *(f"https://example.test/p{n}" for n in range(1, pages))]
+    return [*(_result("B1", url, 1.0) for url in urls), _result("B1", None, site_ratio)]
+
+
+def test_the_unique_titles_item_is_a_third_of_b1_on_any_site_size() -> None:
+    # Two of three items hold on every page, the site item fails:
+    # (2 x 1.0 + 0.0) / 3 x 5 = 3.33, on two pages as on ten.
+    for pages in (2, 10):
+        card = build_scorecard(_b1(pages, 0.0), PROFILE, start_url=START)
+
+        assert [r.rule_id for r in card.rules] == ["B1"]
+        assert card.rules[0].ratio == pytest.approx(2 / 3)
+        assert card.score == pytest.approx(10 / 3)
+        assert card.max_score == 5
+        # The site item never reaches the page scores.
+        assert all((p.score, p.max_score) == (5, 5) for p in card.pages)
+
+
+def test_b1_without_a_comparable_site_part_is_the_page_mean() -> None:
+    # Start page 1.0 twice, second page 0.5: (2 x 1.0 + 0.5) / 3.
+    results = [
+        _result("B1", START, 1.0),
+        _result("B1", P2, 0.5),
+        _result("B1", None, None),
+    ]
+
+    card = build_scorecard(results, PROFILE, start_url=START)
+
+    assert card.rules[0].ratio == pytest.approx(2.5 / 3)

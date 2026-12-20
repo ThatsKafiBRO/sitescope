@@ -301,3 +301,30 @@ async def test_data_no_selected_rule_needs_is_left_out_of_the_snapshot() -> None
     assert narrow.snapshot.sitemap_urls is None  # the sitemap was not read
     assert all(page.perf is not None for page in full.snapshot.pages)
     assert full.snapshot.sitemap_urls == PAGES
+
+
+async def test_the_snapshot_says_whether_robots_txt_was_found() -> None:
+    missing = HttpText(
+        final_url=f"{BASE}/robots.txt",
+        status=404,
+        redirect_chain=[],
+        headers={},
+        text="",
+    )
+    silent = FakeHttp({f"{BASE}/sitemap.xml": _site_file("sitemap.xml")})
+
+    found = [
+        (
+            await audit_site(
+                HOME,
+                ["B"],
+                browser=Recorded(),
+                http=http,
+                max_pages=10,
+                max_text_bytes=MAX_BYTES,
+            )
+        ).snapshot.robots_txt_found
+        for http in (_http(), _http(missing), silent)
+    ]
+
+    assert found == [True, False, None]  # no response: not judged

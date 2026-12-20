@@ -180,6 +180,7 @@ async def audit_site(
 
     robots = await http.get_text(urljoin(site.start_url, "/robots.txt"), max_text_bytes)
     robots_txt = robots.text if robots and robots.status == 200 else None
+    robots_txt_found = robots.status == 200 if robots else None
     # Scope narrows collection: without a rule that needs links the sitemap is not read.
     sitemap_urls = (
         await _read_sitemaps(http, robots_txt, site.start_url, max_text_bytes)
@@ -214,7 +215,12 @@ async def audit_site(
 
         collected: list[PageSnapshot] = []
         outcomes: list[PageOutcome] = []
-        snapshot = SiteSnapshot(site=site, pages=[], sitemap_urls=sitemap_urls)
+        snapshot = SiteSnapshot(
+            site=site,
+            pages=[],
+            sitemap_urls=sitemap_urls,
+            robots_txt_found=robots_txt_found,
+        )
         for url in plan.pages:  # one at a time: parallel visits would skew measurements
             skipped = _PAGE_SKIPPED
             if start and url == site.start_url:
@@ -234,6 +240,7 @@ async def audit_site(
                     site=site,
                     pages=collected,
                     sitemap_urls=sitemap_urls,
+                    robots_txt_found=robots_txt_found,
                     pagespeed=pagespeed,
                 )
                 outcome = PageOutcome(
