@@ -13,15 +13,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import httpx2
 import pytest
 
-try:
-    import httpx2
-except ImportError:  # until httpx2 is a dependency the code and respx share httpx
-    pass
-else:
-    # respx patches httpcore; the alias points it at the library the code really uses.
-    httpx2.alias_httpx()
+# respx patches httpcore; the alias points it at the library the code really uses.
+httpx2.alias_httpx()
 
 # Loaded here, not from its entry point: respx imports httpx and has to see the alias.
 pytest_plugins = ["respx.plugin"]

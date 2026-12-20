@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
@@ -18,8 +18,8 @@ MULTIPAGE_PATHS = [
 ]
 
 
-def get(url: str) -> httpx.Response:
-    return httpx.get(url, trust_env=False)
+def get(url: str) -> httpx2.Response:
+    return httpx2.get(url, trust_env=False)
 
 
 @pytest.mark.parametrize("site", SITES)
@@ -157,7 +157,7 @@ def test_site_metadata_files_are_not_served(
 def test_head_request_returns_headers_without_a_body(
     fixture_sites: dict[str, str],
 ) -> None:
-    response = httpx.head(fixture_sites["good"] + "/", trust_env=False)
+    response = httpx2.head(fixture_sites["good"] + "/", trust_env=False)
 
     assert response.status_code == 200
     assert int(response.headers["content-length"]) > 0
