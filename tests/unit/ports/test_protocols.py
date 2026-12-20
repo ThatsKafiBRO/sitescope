@@ -4,7 +4,13 @@ from datetime import datetime
 
 import pytest
 
-from sitescope.core.models import AuditResult, PageSnapshot, PerfMetrics, Viewport
+from sitescope.core.models import (
+    AuditRequest,
+    AuditResult,
+    PageSnapshot,
+    PerfMetrics,
+    Viewport,
+)
 from sitescope.ports.browser import Browser, BrowserSession
 from sitescope.ports.http import Http, HttpText
 from sitescope.ports.mailer import Mailer
@@ -72,6 +78,17 @@ class FakeStorage:
 
     async def delete_audit(self, audit_id: str) -> None:
         return None
+
+    async def begin_audit(
+        self, audit_id: str, user_id: str | None, request: AuditRequest
+    ) -> None:
+        return None
+
+    async def set_audit_status(self, audit_id: str, status: str) -> None:
+        return None
+
+    async def unfinished_audits(self) -> list[str]:
+        return []
 
     async def audits_of(self, user_id: str) -> list[str]:
         return []

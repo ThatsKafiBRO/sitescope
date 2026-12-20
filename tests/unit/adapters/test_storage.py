@@ -181,6 +181,27 @@ async def test_audits_of_lists_the_users_stored_audits_oldest_first(
     assert await storage.audits_of("nobody") == []
 
 
+async def test_an_audit_is_listed_as_unfinished_until_it_is_stored_or_fails(
+    storage: Storage, result: AuditResult
+) -> None:
+    await storage.save_user(User(id="u1", email="a@x.test", display_name="A"))
+    for audit_id in ("finished", "broken", "half", "waiting"):
+        await storage.begin_audit(audit_id, "u1", result.request)
+    await storage.set_audit_status("half", "running")
+    await storage.set_audit_status("broken", "failed")
+    await storage.set_audit_status("never-started", "running")  # changes nothing
+    await storage.save_audit("finished", "u1", result)
+
+    assert sorted(await storage.unfinished_audits()) == ["half", "waiting"]
+    await storage.set_audit_status("half", "interrupted")
+    assert sorted(await storage.unfinished_audits()) == ["half", "waiting"]
+    # Only a finished audit has a result and counts as the user's stored audit.
+    assert await storage.get_audit("half") is None
+    assert await storage.audits_of("u1") == ["finished"]
+    await storage.delete_audit("half")
+    assert await storage.unfinished_audits() == ["waiting"]
+
+
 async def test_sites_since_counts_distinct_sites_in_the_window(
     storage: Storage,
 ) -> None:

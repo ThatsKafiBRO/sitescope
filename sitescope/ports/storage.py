@@ -6,7 +6,7 @@ Minimal on purpose; grows with the SQL and in-memory adapters.
 from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
-from sitescope.core.models import AuditResult, Model
+from sitescope.core.models import AuditRequest, AuditResult, Model
 
 AccessLevel = Literal["standard", "privileged"]
 
@@ -49,6 +49,20 @@ class Storage(Protocol):
         ...
 
     async def get_audit(self, audit_id: str) -> AuditResult | None: ...
+
+    async def begin_audit(
+        self, audit_id: str, user_id: str | None, request: AuditRequest
+    ) -> None:
+        """Note an audit that was put in line; it is unfinished until it is stored."""
+        ...
+
+    async def set_audit_status(self, audit_id: str, status: str) -> None:
+        """Note where a begun audit stands; an unknown id changes nothing."""
+        ...
+
+    async def unfinished_audits(self) -> list[str]:
+        """Ids of the begun audits that neither finished nor failed."""
+        ...
 
     async def delete_audit(self, audit_id: str) -> None: ...
 

@@ -1,5 +1,6 @@
 """Composition root: the only module that chooses and wires adapters."""
 
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -16,7 +17,7 @@ from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.http.probes import CertificateCheck, check_links, run_probes
 from sitescope.adapters.storage import SqlStorage
 from sitescope.app.cache import AuditCache, CacheKey
-from sitescope.app.jobs import JobManager
+from sitescope.app.jobs import Job, JobManager
 from sitescope.app.pipeline import (
     AuditFailed,
     PageOutcome,
@@ -53,6 +54,8 @@ from sitescope.web.pages import AuditChoices, AuditForm, add_pages
 # The architecture document names a page size limit without a value.
 # TODO: move to the settings once the limit is decided.
 _MAX_HTML_BYTES = 5_000_000
+
+logger = logging.getLogger(__name__)
 
 _UNEXPECTED_FAILURE = "Denetim beklenmeyen bir hatayla durdu."
 
@@ -159,6 +162,8 @@ class AuditLine:
         audit_id = str(uuid.uuid4())
         self.events.publish(audit_id, "step", {"step": "queued"})
         pages = min(max_pages or self.max_pages, self.max_pages)
+        # Before the job: its status changes are noted on this row.
+        await self.storage.begin_audit(audit_id, user_id, request)
         await self.jobs.submit(
             audit_id, partial(self._run, audit_id, request, user_id, pages)
         )
@@ -334,12 +339,23 @@ def build_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # What the storage still holds as unfinished was cut short by a restart.
+        try:
+            cut_short = await storage.unfinished_audits()
+        except Exception as error:  # noqa: BLE001 - the application starts without them
+            logger.error("unfinished audits were not read: %s", type(error).__name__)
+            cut_short = []
+        await line.jobs.restore(Job(id=a, status="running") for a in cut_short)
         yield
         for close in closing:
             await close()
 
+    async def note_status(job: Job) -> None:
+        await storage.set_audit_status(job.id, job.status)
+
     events = AuditEvents()
     line = AuditLine(
+        jobs=JobManager(on_change=note_status),
         browser=browser,
         http=http,
         storage=storage,

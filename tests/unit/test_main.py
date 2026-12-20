@@ -311,3 +311,64 @@ def test_an_audit_from_the_form_counts_for_the_quota_and_stays_under_the_page_li
     assert [answer.status_code for answer in answers] == [303, 303, 303, 429]
     assert too_many.status_code == 422
     assert len(app.state.events._logs) == 3
+
+
+class StuckBrowser(FakeBrowser):
+    """Never finishes a page: the audit is still running when the process ends."""
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+def test_an_audit_cut_short_by_a_restart_is_marked_interrupted_at_startup() -> None:
+    storage = MemoryStorage()
+    request = {
+        "url": "http://multipage.test",
+        "categories": ["A"],
+        "viewport": "mobile",
+    }
+
+    def app(browser: FakeBrowser) -> FastAPI:
+        return build_app(
+            Settings(_env_file=None),
+            browser=browser,
+            http=FakeHttp({}),
+            storage=storage,
+        )
+
+    with TestClient(app(StuckBrowser(SNAPSHOTS))) as client:
+        running = client.post("/api/audits", json=request).json()["id"]
+        waiting = client.post("/api/audits", json=request).json()["id"]
+        while client.get(f"/api/audits/{running}").json()["status"] != "running":
+            pass
+    # Leaving the block ends the first application with both audits unfinished.
+
+    with TestClient(app(FakeBrowser(SNAPSHOTS))) as client:
+        after = [
+            client.get(f"/api/audits/{audit_id}") for audit_id in (running, waiting)
+        ]
+        unknown = client.get("/api/audits/never-started")
+        page = client.get(f"/a/{running}")
+
+    assert [answer.json()["status"] for answer in after] == ["interrupted"] * 2
+    assert unknown.status_code == 404
+    assert page.status_code == 200
+
+
+def test_the_application_starts_when_the_unfinished_audits_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    class Unreadable(MemoryStorage):
+        async def unfinished_audits(self) -> list[str]:
+            raise OSError("the database is away")
+
+    app = build_app(
+        Settings(_env_file=None),
+        browser=FakeBrowser(tmp_path),
+        http=FakeHttp({}),
+        storage=Unreadable(),
+    )
+
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
