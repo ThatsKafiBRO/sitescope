@@ -130,6 +130,8 @@ def test_allow_private_hosts_lets_local_addresses_through(
         ("http", "localhost", 80, "64:ff9b::a9fe:a9fe", "metadata"),
         ("http", "localhost", 80, "2002:a9fe:a9fe::", "metadata"),
         ("http", "::a9fe:a9fe", 80, "127.0.0.1", "metadata"),
+        # An IPv6 literal that carries an IPv4 address hides where it really points.
+        ("http", "::ffff:10.0.0.5", 80, "127.0.0.1", "embedded_ipv4"),
         ("http", "localhost", 80, "64:ff9b:1:a9fe:a9:fe00::", "metadata"),
         ("ftp", "localhost", 21, "127.0.0.1", "scheme"),
         ("http", "", 80, "127.0.0.1", "empty_host"),

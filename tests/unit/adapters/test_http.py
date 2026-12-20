@@ -172,6 +172,28 @@ async def test_get_text_decodes_with_the_declared_charset() -> None:
 
 
 @respx.mock
+async def test_get_text_reads_a_charset_python_does_not_know_as_utf8() -> None:
+    respx.get(f"http://{PUBLIC_IP}/").respond(
+        200,
+        content="şğı".encode(),
+        headers={"Content-Type": "text/html; charset=x-no-such-charset"},
+    )
+
+    fetched = await client().get_text("http://example.test/", max_bytes=100)
+
+    assert fetched is not None and fetched.text == "şğı"
+
+
+async def test_certificate_valid_is_unknown_when_the_name_lookup_fails() -> None:
+    async def broken(host: str, port: int) -> list[str]:
+        raise OSError("name or service not known")
+
+    offline = HttpxClient(timeout_seconds=5, resolve=broken)
+
+    assert await offline.certificate_valid("https://example.test/") is None
+
+
+@respx.mock
 async def test_get_text_returns_none_when_the_site_does_not_answer() -> None:
     respx.get(f"http://{PUBLIC_IP}/").mock(side_effect=httpx2.ConnectError("refused"))
 
