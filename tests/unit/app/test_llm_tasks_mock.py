@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, NoReturn
 
-import httpx
+import httpx2
 import pytest
 from pydantic import ValidationError
 
@@ -80,18 +80,18 @@ TASKS: list[LLMTask[Any]] = [
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every httpx request fails the test: a real model call cannot go unnoticed."""
+    """Every httpx2 request fails the test: a real model call cannot go unnoticed."""
 
     def refuse(*args: object, **kwargs: object) -> NoReturn:
         raise AssertionError("network call attempted in an AI task test")
 
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", refuse)
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", refuse)
 
 
-async def test_the_httpx_block_is_active() -> None:
+async def test_the_httpx2_block_is_active() -> None:
     with pytest.raises(AssertionError, match="network call attempted"):
-        async with httpx.AsyncClient() as http:
+        async with httpx2.AsyncClient() as http:
             await http.get("http://127.0.0.1:9/")
 
 
