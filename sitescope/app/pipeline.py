@@ -7,6 +7,7 @@
 | A page is a bot protection page | the audit stops with the explanation |
 | robots.txt forbids every page | the audit stops with the explanation |
 | One rule raises | that rule is marked "error"; the others go on |
+| The audit time limit passes | the pages not yet opened are skipped and marked |
 
 Scope narrows collection, because every rule declares the data it needs:
 
@@ -18,6 +19,7 @@ Scope narrows collection, because every rule declares the data it needs:
 """
 
 import logging
+import time
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -52,6 +54,7 @@ _NO_PARAMS: Mapping[str, Mapping[str, JsonValue]] = {}
 
 _START_PAGE_FAILED = "Başlangıç sayfası açılamadı."
 _PAGE_SKIPPED = "Sayfa açılamadı; denetim dışında bırakıldı."
+_OUT_OF_TIME = "Süre sınırı doldu; sayfa denetim dışında bırakıldı."
 
 # Snapshot fields that only the rules declaring the need read.
 _NEEDED_FOR = {
@@ -115,6 +118,16 @@ def linked_audits(
     )
 
 
+def audit_time_limit(pages: int, *, page_timeout: float, cap: float | None) -> float:
+    """Time limit of one audit: the page limit for every page, up to the cap.
+
+    ``cap`` is None for an account without an upper limit. "Both viewports" is two
+    audits, each with this limit, so its total is double.
+    """
+    limit = pages * page_timeout
+    return limit if cap is None else min(limit, cap)
+
+
 async def audit_site(
     start_url: str,
     categories: Iterable[Category],
@@ -128,6 +141,8 @@ async def audit_site(
     viewport: Viewport = "mobile",
     perflab: PerfLab | None = None,
     check_links: LinkChecker | None = None,
+    time_limit_seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> SiteAudit:
     """Discover the pages, open them one by one and judge each as it arrives.
 
@@ -136,7 +151,8 @@ async def audit_site(
     selected categories need is collected, as in the module table: ``perflab`` measures
     the planned pages in the chosen viewport and ``check_links`` probes the internal
     links only when a selected rule reads them. ``max_text_bytes`` bounds robots.txt and
-    each sitemap. ValueError when the address is not plain http(s); AuditFailed as in the
+    each sitemap. Once ``time_limit_seconds`` have passed no further page is opened.
+    ValueError when the address is not plain http(s); AuditFailed as in the
     module table.
     """
     registry.load_rules()
@@ -145,6 +161,7 @@ async def audit_site(
     page_rules = registry.select(categories, "page")
     site_rules = registry.select(categories, "site")
     site = normalize(start_url)
+    started = clock()
 
     robots = await http.get_text(urljoin(site.start_url, "/robots.txt"), max_text_bytes)
     robots_txt = robots.text if robots and robots.status == 200 else None
@@ -185,12 +202,18 @@ async def audit_site(
         outcomes: list[PageOutcome] = []
         snapshot = SiteSnapshot(site=site, pages=[], sitemap_urls=sitemap_urls)
         for url in plan.pages:  # one at a time: parallel visits would skew measurements
+            skipped = _PAGE_SKIPPED
             if start and url == site.start_url:
                 page: PageSnapshot | None = start
+            elif (
+                time_limit_seconds is not None
+                and clock() - started >= time_limit_seconds
+            ):
+                page, skipped = None, _OUT_OF_TIME
             else:
                 page = await _open(browser, session, url, needs, start=False)
             if page is None:
-                outcome = PageOutcome(url=url, results=[], skipped=_PAGE_SKIPPED)
+                outcome = PageOutcome(url=url, results=[], skipped=skipped)
             else:
                 collected.append(page)
                 snapshot = SiteSnapshot(
