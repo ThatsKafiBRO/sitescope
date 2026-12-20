@@ -3,17 +3,28 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from functools import partial
+from ipaddress import ip_address
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from playwright.async_api import Browser as Chromium
-from playwright.async_api import BrowserContext, Page, Playwright, async_playwright
+from playwright.async_api import (
+    BrowserContext,
+    CDPSession,
+    Page,
+    Playwright,
+    Request,
+    WebSocketRoute,
+    async_playwright,
+)
 from playwright.async_api import Error as PlaywrightError
 from pydantic import ValidationError
 
 from sitescope.adapters.http.client import Resolver, resolve_host
 from sitescope.core.models import AxeViolation, PageSnapshot, PerfMetrics, Viewport
-from sitescope.core.urlguard import check_address, normalize
+from sitescope.core.urlguard import Reason, check_address, normalize
 from sitescope.ports.browser import BrowserSession
 
 logger = logging.getLogger(__name__)
@@ -21,6 +32,18 @@ logger = logging.getLogger(__name__)
 # Playwright device descriptors: viewport size, pixel ratio, touch and user agent.
 _DEVICES: dict[Viewport, str] = {"mobile": "Pixel 7", "desktop": "Desktop Chrome"}
 _SCROLL_PAUSE_MS = 100
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+# How Chromium names a request the guard cancelled; nothing else here cancels with it.
+_BLOCKED = "net::ERR_BLOCKED_BY_CLIENT"
+_PIPE_BYTES = 65536
+# SOCKS5 (RFC 1928): the connect command, address kinds, and the two replies used here.
+_SOCKS_CONNECT, _SOCKS_IPV4, _SOCKS_NAME = 1, 1, 3
+_SOCKS_GRANTED = b"\x05\x00\x00\x01" + bytes(6)
+_SOCKS_NOT_ALLOWED = b"\x05\x02\x00\x01" + bytes(6)
+# Peer connections send packets to addresses of the page's choosing, past the relay.
+_NO_PEER_CONNECTIONS = (
+    "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;"
+)
 
 # Runs before the page's own scripts. LCP is the last candidate seen. CLS is the plain sum
 # of shifts and TBT counts every long task up to collection: approximations, shown as
@@ -79,6 +102,17 @@ class PlaywrightSession:
 
     context: BrowserContext
     partial_urls: list[str] = field(default_factory=list)
+    # Requests and sockets the guard cancelled while the current page was collected.
+    blocked: list[str] = field(default_factory=list)
+
+
+async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while data := await reader.read(_PIPE_BYTES):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
 
 
 class PlaywrightBrowser:
@@ -94,22 +128,65 @@ class PlaywrightBrowser:
         self._resolve = resolve
         self._starting = asyncio.Lock()
         self._playwright: Playwright | None = None
+        self._relay_server: asyncio.Server | None = None
         self._chromium: Chromium | None = None
 
     async def open_context(self, viewport: Viewport = "mobile") -> PlaywrightSession:
         """Open the isolated context of one audit; the browser starts on first use."""
         async with self._starting:
             if self._playwright is None or self._chromium is None:
-                self._playwright = await async_playwright().start()
-                self._chromium = await self._playwright.chromium.launch()
+                try:
+                    await self._start()
+                except BaseException:
+                    # A browser left running without its guard would be used unguarded.
+                    await self.close()
+                    raise
+        assert self._playwright and self._chromium
         device = dict(self._playwright.devices[_DEVICES[viewport]])
         del device["default_browser_type"]
         device["user_agent"] += " SiteScope"
         # Nothing is granted, so permission requests are refused; downloads are cancelled.
         # Dialogs need no handler: Playwright dismisses them when nobody listens.
-        context = await self._chromium.new_context(**device, accept_downloads=False)
+        # A service worker would outlive the page and make requests of its own.
+        context = await self._chromium.new_context(
+            **device, accept_downloads=False, service_workers="block"
+        )
         await context.add_init_script(_PERF_OBSERVERS)
-        return PlaywrightSession(context)
+        await context.add_init_script(_NO_PEER_CONNECTIONS)
+        session = PlaywrightSession(context)
+
+        def record(request: Request) -> None:
+            if _BLOCKED in (request.failure or ""):
+                session.blocked.append(request.url)
+
+        async def refuse(socket: WebSocketRoute) -> None:
+            session.blocked.append(socket.url)
+            await socket.close()
+
+        # On the context, so tabs the page opens are covered as well.
+        context.on("requestfailed", record)
+        # Sockets are off for pages. Playwright cannot close one opened inside a web
+        # worker; that one still goes through the relay, so only to a checked address.
+        await context.route_web_socket("**", refuse)
+        return session
+
+    async def _start(self) -> None:
+        self._playwright = await async_playwright().start()
+        # Two layers. Every connection Chromium makes goes through the relay, which
+        # connects only to an address the guard accepts: this also covers what request
+        # interception never sees (prefetch, worker sockets) and a name whose answer
+        # changes after the check. Interception cancels a refused request before it is
+        # sent and gives it a name to record; it runs at browser level because
+        # Playwright's own routing skips redirect hops.
+        self._relay_server = await asyncio.start_server(self._relay, "127.0.0.1", 0)
+        port = self._relay_server.sockets[0].getsockname()[1]
+        self._chromium = await self._playwright.chromium.launch(
+            # "<-loopback>": local addresses go through the relay too.
+            proxy={"server": f"socks5://127.0.0.1:{port}", "bypass": "<-loopback>"}
+        )
+        devtools = await self._chromium.new_browser_cdp_session()
+        devtools.on("Fetch.requestPaused", partial(self._guard, devtools))
+        await devtools.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
         """Open the page in a tab of its own and collect it.
@@ -120,6 +197,7 @@ class PlaywrightBrowser:
         """
         assert isinstance(session, PlaywrightSession)
         target = await self._checked(url)
+        session.blocked.clear()
         page = await session.context.new_page()
         try:
             return await self._collect(session, page, url, target)
@@ -137,36 +215,105 @@ class PlaywrightBrowser:
         """Stop the browser process."""
         if self._chromium:
             await self._chromium.close()
+        if self._relay_server:
+            self._relay_server.close()
         if self._playwright:
             await self._playwright.stop()
-        self._playwright = self._chromium = None
+        self._playwright = self._relay_server = self._chromium = None
 
     async def _checked(self, url: str) -> str:
         """The clean address to open; ValueError when the address guard refuses it."""
-        # TODO: redirects and subrequests are not checked yet; request interception
-        # will run the guard on every request the browser makes.
         target = normalize(url).start_url
-        parts = urlsplit(target)
-        host = parts.hostname or ""
-        port = parts.port or (443 if parts.scheme == "https" else 80)
+        reason = await self._refusal(target)
+        if reason == "invalid_ip":
+            raise ConnectionError(f"the host of {target} does not resolve")
+        if reason:
+            raise ValueError(f"address refused: {reason}")
+        return target
+
+    async def _refusal(self, url: str) -> Reason | None:
+        """Why the browser must not request the address, or None when it may.
+
+        The reason is "invalid_ip" when the host name does not resolve.
+        """
+        parts = urlsplit(url)
+        port = parts.port
+        if port is None:
+            port = _DEFAULT_PORTS.get(parts.scheme, 0)
+        return (await self._vet(parts.scheme, parts.hostname or "", port))[0]
+
+    async def _vet(
+        self, scheme: str, host: str, port: int
+    ) -> tuple[Reason | None, list[str]]:
+        """Why the host must not be connected to, and the addresses it resolved to."""
         try:
             ips = await self._resolve(host, port)
-        except OSError as error:
-            raise ConnectionError(f"{host} does not resolve") from error
-        for ip in ips:
+        except OSError:
+            ips = []
+        # With no address the host alone is judged: metadata by name, IP spellings, port.
+        for ip in ips or [""]:
             reason = check_address(
-                parts.scheme,
-                host,
-                port,
-                ip,
-                allow_private_hosts=self._allow_private_hosts,
+                scheme, host, port, ip, allow_private_hosts=self._allow_private_hosts
             )
             if reason:
                 logger.warning("address refused: host=%s reason=%s", host, reason)
-                raise ValueError(f"address refused: {reason}")
-        if not ips:
-            raise ConnectionError(f"{host} does not resolve")
-        return target
+                return reason, ips
+        return None, ips
+
+    async def _relay(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """One SOCKS5 connection from Chromium: carried to a checked address or refused."""
+        upstream: asyncio.StreamWriter | None = None
+        try:
+            _, methods = await reader.readexactly(2)
+            await reader.readexactly(methods)
+            writer.write(b"\x05\x00")  # no authentication
+            _, command, _, kind = await reader.readexactly(4)
+            if kind == _SOCKS_NAME:
+                length = (await reader.readexactly(1))[0]
+                host = (await reader.readexactly(length)).decode()
+            else:
+                size = 4 if kind == _SOCKS_IPV4 else 16
+                host = str(ip_address(await reader.readexactly(size)))
+            port = int.from_bytes(await reader.readexactly(2))
+            # The relay sees no scheme; the port tells which default applies.
+            scheme = "https" if port == _DEFAULT_PORTS["https"] else "http"
+            reason, ips = await self._vet(scheme, host, port)
+            if reason or command != _SOCKS_CONNECT:
+                writer.write(_SOCKS_NOT_ALLOWED)
+                await writer.drain()
+                return
+            # The address that was checked, not a second look-up of the name.
+            source, upstream = await asyncio.open_connection(ips[0], port)
+            writer.write(_SOCKS_GRANTED)
+            await asyncio.gather(_pipe(reader, upstream), _pipe(source, writer))
+        except (OSError, ValueError, asyncio.IncompleteReadError):
+            pass  # a side went away, or it did not speak the protocol
+        finally:
+            writer.close()
+            if upstream:
+                upstream.close()
+
+    async def _guard(self, devtools: CDPSession, event: dict[str, Any]) -> None:
+        """Let a paused request go on, or cancel it when the address guard refuses it."""
+        url: str = event["request"]["url"]
+        reason: Reason | None
+        try:
+            # Inline data never reaches the network.
+            reason = None if url.startswith("data:") else await self._refusal(url)
+        except ValueError:  # an address that cannot even be read is not requested
+            reason = "invalid_host"
+        answer = "Fetch.failRequest" if reason else "Fetch.continueRequest"
+        params = {"requestId": event["requestId"]}
+        if reason:
+            params["errorReason"] = (
+                "NameNotResolved" if reason == "invalid_ip" else "BlockedByClient"
+            )
+        try:
+            await devtools.send(answer, params)
+        except PlaywrightError:  # the page went away while its request was checked
+            pass
 
     async def _collect(
         self, session: PlaywrightSession, page: Page, url: str, target: str
@@ -185,6 +332,8 @@ class PlaywrightBrowser:
                 await page.evaluate(_SCROLL_TO_END, _SCROLL_PAUSE_MS)
                 await page.wait_for_load_state("networkidle", timeout=0)
         except (TimeoutError, PlaywrightError) as error:
+            if response is None and _BLOCKED in str(error):
+                raise ValueError(f"address refused on the way to {url}") from error
             if response is None:
                 raise ConnectionError(f"no document came from {url}") from error
             session.partial_urls.append(url)
@@ -231,4 +380,11 @@ class PlaywrightBrowser:
             html=html,
             axe_violations=violations,
             perf=perf,
+            # The snapshot has no field of its own for these; Chromium reports a
+            # cancelled request on the console too, so they are kept with its errors.
+            console_errors=[
+                f"blocked request: {address}"
+                for address in dict.fromkeys(session.blocked)
+            ]
+            or None,
         )
