@@ -2,10 +2,10 @@
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
 import respx
 from fastapi import FastAPI, Request
@@ -90,7 +90,7 @@ def _start(client: TestClient, provider: str) -> dict[str, list[str]]:
     return parse_qs(urlsplit(response.headers["location"]).query)
 
 
-def _sign_in(client: TestClient, provider: str = "github") -> httpx.Response:
+def _sign_in(client: TestClient, provider: str = "github") -> httpx2.Response:
     state = _start(client, provider)["state"][0]
     return client.get(
         f"/auth/{provider}/callback", params={"code": "a-code", "state": state}
@@ -371,6 +371,28 @@ def test_provider_failure_signs_nobody_in(
     respx_mock.post("https://github.com/login/oauth/access_token").respond(
         json={"error": "bad_verification_code"}
     )
+
+    response = _sign_in(client)
+
+    assert response.status_code == 502
+    assert SESSION_COOKIE not in response.cookies
+    assert _user(storage) is None
+
+
+@pytest.mark.parametrize(
+    "failure", [httpx2.ConnectError("refused"), httpx2.ReadTimeout("slow")]
+)
+def test_provider_that_cannot_be_reached_signs_nobody_in(
+    client: TestClient,
+    storage: MemoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: httpx2.TransportError,
+) -> None:
+    async def unreachable(*args: object, **kwargs: object) -> NoReturn:
+        raise failure
+
+    # The sign-in client's own transport fails, with the error type it really raises.
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", unreachable)
 
     response = _sign_in(client)
 
