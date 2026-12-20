@@ -94,6 +94,18 @@ uv run python scripts/measure_audit.py <site adresi> --service <servis adresi>
   `--service` verilmeden konteynerin içinde çalıştırılırsa denetimi kendisi yürütür ve en yüksek belleği de yazar.
 - Hedef siteye nezaket: denetlenen site, robots.txt'i izin veren ve sahibinin rahatsız olmayacağı bir site olmalıdır.
 
+## Yapay zekâ uyumu
+
+Yapay zekâ kurallarının doğruluğu ayrı ölçülür: 50 paragraf ve 50 alternatif metin iki kişi tarafından bağımsız
+puanlanır, model aynı kayıtları puanlar ve tam uyum oranı hesaplanır. Hedef en az %70'tir. Ölçülmemiş değer yazılmaz.
+
+| Model | Paragraf (E1): tam uyum | Alternatif metin (E2): tam uyum |
+|---|---|---|
+| Gemini | TODO (Y73: ölçülecek) | TODO (Y73: ölçülecek) |
+| Claude Haiku 5.5 | TODO (Y73: ölçülecek) | TODO (Y73: ölçülecek) |
+
+Yöntem, puanlayıcılar arası uyum, bilinen zayıflıklar ve model notu: [eval/REPORT.md](eval/REPORT.md).
+
 ## Mimari
 
 Hexagonal yapı: saf bir çekirdek, dış bağımlılıklar arayüzlerin (port) arkasında. Bağımlılık kuralı: `core` hiçbir şeyi
