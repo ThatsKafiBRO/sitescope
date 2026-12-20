@@ -197,7 +197,7 @@ Her kural ölçümünü üç yöntemden biriyle orana çevirir: doğru olanları
 | B1 Başlık ve açıklama | 3 madde: başlık 10–60 karakter, açıklama 50–160 karakter, başlıklar benzersiz | Hiçbiri |
 | B2 Taranabilirlik | 5 madde; beşincisi kırık iç bağlantı oranıdır ve %0'da tam sayılır | Hiçbiri; kırık bağlantı %10 ve üstü |
 | B3 Yapısal veri | 4 madde: paylaşım başlığı, açıklaması, görseli, yapısal veri | Hiçbiri |
-| B4 Mobil uyum | Görünüm alanı etiketi var, taşma yok, hedeflerin %100'ü yeterli büyüklükte | Hiçbiri; hedeflerde %70 ve altı |
+| B4 Mobil uyum | Görünüm alanı etiketi var, taşma yok (sayfa görünüm alanından geniş değil), hedeflerin %100'ü en az 24×24 CSS pikseli (WCAG 2.2 AA). Hedef: görünen bağlantı, düğme ve form alanı; metin içi bağlantılar ve görünmeyen öğeler sayılmaz | Hiçbiri; hedeflerde %70 ve altı |
 | C1 Yüklenme | 2,5 saniye ve altı | 4 saniye ve üstü |
 | C2 Kararlılık ve tepki | Düzen kayması 0,1 ve altı; engelleme 200 ms ve altı | 0,25 ve üstü; 600 ms ve üstü |
 | C3 Sayfa ağırlığı | 1,5 MB ve altı; 50 istek ve altı | 5 MB ve üstü; 150 istek ve üstü |

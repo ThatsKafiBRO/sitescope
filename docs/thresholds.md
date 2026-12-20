@@ -55,7 +55,7 @@ Eşikli kuralların başlangıç sayfasındaki sonuçları:
 | Kural | Neden |
 |---|---|
 | A3 | Örnek sitelerde form alanı yok |
-| B4 (dokunma hedefleri) | Hedef boyutları henüz toplanmıyor |
+| B4 (dokunma hedefleri) | Tarayıcı hedef boyutlarını ve taşmayı artık ölçüyor, ama kayıtlı anlık görüntüler bu ölçümden önce alındı ve yenilenmedi |
 | C1, C2 | Yerel adresler PageSpeed ile ölçülemez. Tarayıcının yerel süreleri yalnızca bilgidir, eşik için kullanılmaz. Eşikler Google'ın yayımladığı sınırlardır |
 | D3 | Örnek siteler çerez kullanmıyor |
 | D4 | Yerel sunucu düz HTTP ile yayın yapar; kural yalnızca HTTPS sayfalarda ölçülür |

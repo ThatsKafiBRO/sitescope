@@ -50,7 +50,10 @@ rules:
     weight: 4
   B4:  # mobile friendliness; the third item is the tap target ratio
     weight: 5
-    params: {tap_targets_full_ratio: 1.0, tap_targets_zero_ratio: 0.7}
+    params:
+      tap_targets_full_ratio: 1.0
+      tap_targets_zero_ratio: 0.7
+      tap_target_min_px: 24  # each side, in CSS pixels (WCAG 2.2 AA)
 
   # C - Performance
   C1:  # loading (largest contentful paint)
