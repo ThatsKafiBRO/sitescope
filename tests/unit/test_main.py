@@ -188,3 +188,73 @@ def test_an_audit_started_from_the_web_runs_the_site_probes_and_the_link_check()
     }
     # The links were probed: the rule counts them instead of "not measured".
     assert "bağlantının 0 tanesi kırık" in explanations["B2"]
+
+
+FORM = {
+    "url": "http://multipage.test",
+    "categories": ["A"],
+    "viewport": "mobile",
+    "pages": "2",
+}
+
+
+def test_the_application_serves_the_pages_and_audits_from_the_home_page_form() -> None:
+    storage = MemoryStorage()
+    app = build_app(
+        Settings(_env_file=None),
+        browser=FakeBrowser(SNAPSHOTS),
+        http=FakeHttp({}),
+        storage=storage,
+    )
+
+    with TestClient(app, follow_redirects=False) as client:
+        home = client.get("/")
+        privacy = client.get("/privacy")
+        styles = client.get("/static/app.css")
+        started = client.post("/", data=FORM)
+        first = started.headers["location"]
+        first_id = first.removeprefix("/a/")
+        # Ends when the audit does.
+        assert client.get(f"/api/audits/{first_id}/events").status_code == 200
+        result = client.get(first)
+        # The same site again within ten minutes: this audit fails.
+        second = client.post("/", data=FORM).headers["location"]
+        second_id = second.removeprefix("/a/")
+        assert client.get(f"/api/audits/{second_id}/events").status_code == 200
+        failed = client.get(second)
+        unknown = client.get("/a/yok")
+
+    assert home.status_code == 200
+    assert 'name="url"' in home.text
+    assert privacy.status_code == 200
+    assert styles.status_code == 200
+    assert started.status_code == 303
+    assert result.status_code == 200
+    stored = asyncio.run(storage.get_audit(first_id))
+    assert stored is not None
+    # The page count of the form reached the crawl.
+    assert len(stored.plan.pages) == 2
+    # An audit without a result shows the live progress, which tells why it stopped.
+    assert failed.status_code == 200
+    assert f'data-audit-id="{second_id}"' in failed.text
+    assert unknown.status_code == 404
+
+
+def test_an_audit_from_the_form_counts_for_the_quota_and_stays_under_the_page_limit(
+    tmp_path: Path,
+) -> None:
+    app = build_app(
+        Settings(_env_file=None),
+        browser=FakeBrowser(tmp_path),
+        http=FakeHttp({}),
+        storage=MemoryStorage(),
+    )
+    form = {**FORM, "url": "https://www.example.com"}
+
+    with TestClient(app, follow_redirects=False) as client:
+        answers = [client.post("/", data=form) for _ in range(4)]
+        too_many = client.post("/", data={**form, "pages": "6"})
+
+    assert [answer.status_code for answer in answers] == [303, 303, 303, 429]
+    assert too_many.status_code == 422
+    assert len(app.state.events._logs) == 3

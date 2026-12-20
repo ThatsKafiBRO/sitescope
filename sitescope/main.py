@@ -9,7 +9,7 @@ from functools import partial
 from importlib.metadata import version
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
@@ -43,7 +43,9 @@ from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
 from sitescope.ports.storage import Storage, User
 from sitescope.web.api import AuditStatus, add_api
+from sitescope.web.auth import current_user
 from sitescope.web.events import AuditEvents, add_events
+from sitescope.web.pages import AuditChoices, AuditForm, add_pages
 
 # The architecture document names a page size limit without a value.
 # TODO: move to the settings once the limit is decided.
@@ -132,10 +134,20 @@ class AuditLine:
     certificate_valid: CertificateCheck = _no_handshake
     jobs: JobManager = field(default_factory=JobManager)
 
-    async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
+    async def start(
+        self,
+        request: AuditRequest,
+        user_id: str | None = None,
+        max_pages: int | None = None,
+    ) -> str:
+        """``max_pages`` is the page count that was asked for; the line's own limit
+        still holds."""
         audit_id = str(uuid.uuid4())
         self.events.publish(audit_id, "step", {"step": "queued"})
-        await self.jobs.submit(audit_id, partial(self._run, audit_id, request, user_id))
+        pages = min(max_pages or self.max_pages, self.max_pages)
+        await self.jobs.submit(
+            audit_id, partial(self._run, audit_id, request, user_id, pages)
+        )
         return audit_id
 
     def status(self, audit_id: str) -> AuditStatus | None:
@@ -147,11 +159,11 @@ class AuditLine:
         )
 
     async def _run(
-        self, audit_id: str, request: AuditRequest, user_id: str | None
+        self, audit_id: str, request: AuditRequest, user_id: str | None, max_pages: int
     ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
-            result = await self._audit(request, publish)
+            result = await self._audit(request, publish, max_pages)
             publish("step", {"step": "save"})
             await self.storage.save_audit(audit_id, user_id, result)
         except AuditFailed as error:
@@ -165,7 +177,7 @@ class AuditLine:
         publish("done", {"score": card.score, "max_score": card.max_score})
 
     async def _audit(
-        self, request: AuditRequest, publish: Callable[..., None]
+        self, request: AuditRequest, publish: Callable[..., None], max_pages: int
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
         await self.site_limit.start(normalize(request.url).host)
@@ -192,7 +204,7 @@ class AuditLine:
             request.categories,
             browser=self.browser,
             http=self.http,
-            max_pages=self.max_pages,
+            max_pages=max_pages,
             max_text_bytes=_MAX_HTML_BYTES,
             params=self.profile.params,
             on_page=on_page,
@@ -316,4 +328,44 @@ def build_app(
     app.state.events = events
     add_api(app, line, storage, events, admit)
     add_events(app, events)
+
+    async def start_from_form(choices: AuditChoices, request: Request) -> str:
+        if choices.viewport == "both":
+            # The line runs one view for each audit; the form offers both to members only.
+            raise HTTPException(
+                status_code=422, detail="İki görünüm birden henüz başlatılamıyor."
+            )
+        user = current_user(request)
+        address = request.client.host if request.client else "unknown"
+        await admit(user, normalize(choices.url).host, address)
+        # The model choice waits for the AI steps; none of them runs in the line yet.
+        # shortcut: the endpoints do not learn who started an audit here, so a visitor
+        # cannot delete it with its id; share their start once sign-in is wired.
+        return await line.start(
+            AuditRequest(
+                url=choices.url,
+                categories=choices.categories,
+                viewport=choices.viewport,
+            ),
+            user.id if user else None,
+            choices.pages,
+        )
+
+    def unfinished(audit_id: str) -> bool:
+        status = line.status(audit_id)
+        # Done without a stored result: the audit was deleted afterwards.
+        return status is not None and status.status != "done"
+
+    # The account pages wait for the sign-in endpoints, which are not wired yet.
+    add_pages(
+        app,
+        storage.get_audit,
+        form=AuditForm(
+            start=start_from_form,
+            max_pages_anonymous=settings.max_pages_anonymous,
+            max_pages_member=settings.max_pages_member,
+            allow_private_hosts=settings.allow_private_hosts,
+        ),
+        unfinished=unfinished,
+    )
     return app
