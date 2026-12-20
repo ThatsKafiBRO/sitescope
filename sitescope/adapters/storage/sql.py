@@ -80,6 +80,7 @@ class SqlStorage:
         by_category = {c.category.lower(): c.score for c in card.categories}
         values: dict[str, Any] = {
             "user_id": user_id,
+            "group_id": result.request.group_id,
             "host": result.site.host,
             "status": "done",
             "categories": result.request.categories,

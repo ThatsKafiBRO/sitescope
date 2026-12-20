@@ -113,10 +113,13 @@ def linked_audits(
         request = AuditRequest(url=url, categories=categories, viewport=viewport)
         return AuditGroup(id=None, requests=[request])
     views: tuple[Viewport, ...] = ("mobile", "desktop")
+    group_id = str(uuid.uuid4())
     return AuditGroup(
-        id=str(uuid.uuid4()),
+        id=group_id,
         requests=[
-            AuditRequest(url=url, categories=categories, viewport=view)
+            AuditRequest(
+                url=url, categories=categories, viewport=view, group_id=group_id
+            )
             for view in views
         ],
     )
@@ -154,7 +157,8 @@ async def audit_site(
     Page rules run right after their page is collected and ``on_page`` is awaited with
     the outcome; site rules run once after the last page. Only what the rules of the
     selected categories need is collected, as in the module table: ``perflab`` measures
-    the planned pages in the chosen viewport and ``check_links`` probes the internal
+    the planned pages in the chosen viewport, which is also the screen the pages open
+    in and what the mobile rule is told, and ``check_links`` probes the internal
     links and ``probe`` asks the site its three questions only when a selected rule
     reads them. ``max_text_bytes`` bounds robots.txt and
     each sitemap. Once ``time_limit_seconds`` have passed no further page is opened.
@@ -168,6 +172,8 @@ async def audit_site(
     site_rules = registry.select(categories, "site")
     site = normalize(start_url)
     started = clock()
+    # The mobile rule scores only its tag in a desktop audit.
+    params = {**params, "B4": {**params.get("B4", {}), "viewport": viewport}}
 
     robots = await http.get_text(urljoin(site.start_url, "/robots.txt"), max_text_bytes)
     robots_txt = robots.text if robots and robots.status == 200 else None
@@ -178,9 +184,7 @@ async def audit_site(
         else None
     )
 
-    # shortcut: the Browser port takes no viewport, so pages open in the adapter's
-    # default one; pass it down once the port accepts it.
-    session = await browser.open_context()
+    session = await browser.open_context(viewport)
     try:
         start = None
         if crawl.robots_allows(robots_txt, site.start_url):

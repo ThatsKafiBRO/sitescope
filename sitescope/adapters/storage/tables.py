@@ -102,6 +102,7 @@ audits = Table(
     Column("id", String, primary_key=True),
     Column("user_id", ForeignKey("users.id"), index=True),  # null: anonymous
     Column("batch_id", ForeignKey("batches.id"), index=True),
+    Column("group_id", String, index=True),  # the two linked audits of both views
     Column("host", String, nullable=False, index=True),
     Column("status", String, nullable=False),
     Column("categories", JSON, nullable=False),  # the chosen scope

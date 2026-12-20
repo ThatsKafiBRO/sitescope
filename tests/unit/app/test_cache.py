@@ -170,6 +170,7 @@ def test_both_viewports_are_two_linked_audits_under_one_group() -> None:
     assert [r.viewport for r in group.requests] == ["mobile", "desktop"]
     assert all(r.url == HOME and r.categories == ["A"] for r in group.requests)
     assert group.id  # one id for both, and one unit for the quota
+    assert [r.group_id for r in group.requests] == [group.id, group.id]
     assert linked_audits(HOME, ["A"], "both").id != group.id
 
 
@@ -193,7 +194,7 @@ PAGE = PageSnapshot(
 
 
 class OnePage:
-    async def open_context(self) -> BrowserSession:
+    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:

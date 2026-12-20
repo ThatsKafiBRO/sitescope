@@ -245,6 +245,22 @@ async def test_audit_scores_are_columns_and_pages_carry_their_findings(
     assert any(page.findings for page in pages)
 
 
+async def test_a_linked_audit_keeps_its_group_id_in_a_column(
+    sql_storage: SqlStorage, result: AuditResult
+) -> None:
+    linked = result.request.model_copy(update={"group_id": "g1"})
+    await sql_storage.save_audit("a1", None, result)
+    await sql_storage.save_audit(
+        "a2", None, result.model_copy(update={"request": linked})
+    )
+
+    query = select(audits.c.id, audits.c.group_id).order_by(audits.c.id)
+    async with sql_storage.engine.connect() as conn:
+        stored = [tuple(row) for row in await conn.execute(query)]
+
+    assert stored == [("a1", None), ("a2", "g1")]
+
+
 async def test_deleting_an_audit_removes_its_pages(
     sql_storage: SqlStorage, result: AuditResult
 ) -> None:

@@ -13,7 +13,7 @@ from sitescope.ports.storage import Session, Storage, User
 
 
 class FakeBrowser:
-    async def open_context(self) -> BrowserSession:
+    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:

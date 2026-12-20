@@ -169,6 +169,7 @@ class AuditRequest(Model):
     url: str
     categories: list[Category]
     viewport: Viewport
+    group_id: str | None = None  # shared by the two linked audits of both views
 
 
 class AuditResult(Model):

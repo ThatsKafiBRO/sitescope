@@ -21,6 +21,7 @@ from sitescope.app.pipeline import (
     PageOutcome,
     audit_site,
     audit_time_limit,
+    linked_audits,
     run_rules,
 )
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
@@ -29,6 +30,7 @@ from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
     AuditResult,
+    Category,
     CrawlPlan,
     PageSnapshot,
     Probes,
@@ -133,6 +135,8 @@ class AuditLine:
     clock: Callable[[], float] = time.monotonic
     certificate_valid: CertificateCheck = _no_handshake
     jobs: JobManager = field(default_factory=JobManager)
+    # Groups whose first audit noted the crawl; the second one is the same crawl.
+    _crawling: set[str] = field(default_factory=set)
 
     async def start(
         self,
@@ -149,6 +153,12 @@ class AuditLine:
             audit_id, partial(self._run, audit_id, request, user_id, pages)
         )
         return audit_id
+
+    async def start_both(
+        self, url: str, categories: list[Category], user_id: str | None = None
+    ) -> list[str]:
+        group = linked_audits(url, categories, "both")
+        return [await self.start(request, user_id) for request in group.requests]
 
     def status(self, audit_id: str) -> AuditStatus | None:
         job = self.jobs.get(audit_id)
@@ -180,7 +190,15 @@ class AuditLine:
         self, request: AuditRequest, publish: Callable[..., None], max_pages: int
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
-        await self.site_limit.start(normalize(request.url).host)
+        # The two linked audits of both views are one crawl; the line runs them in
+        # order, and when the first was refused the second asks and is refused too.
+        group = request.group_id
+        if group in self._crawling:
+            self._crawling.discard(group)
+        else:
+            await self.site_limit.start(normalize(request.url).host)
+            if group is not None:
+                self._crawling.add(group)
         publish("step", {"step": "collect"})
         number = 0
 
@@ -208,6 +226,7 @@ class AuditLine:
             max_text_bytes=_MAX_HTML_BYTES,
             params=self.profile.params,
             on_page=on_page,
+            viewport=request.viewport,
             check_links=partial(check_links, self.http),
             probe=partial(
                 run_probes,
