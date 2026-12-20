@@ -1,4 +1,4 @@
-"""End to end: `sitescope audit` against the local sample sites, over real HTTP."""
+"""End to end: `sitescope audit` against the local sample sites, in a real browser."""
 
 import pytest
 from typer.testing import CliRunner
@@ -17,84 +17,80 @@ def audit_json(url: str) -> AuditResult:
     return AuditResult.model_validate_json(result.stdout)
 
 
-def test_flawed_site_scorecard_over_plain_http(
-    fixture_sites: dict[str, str],
-) -> None:
+@pytest.mark.browser
+def test_flawed_site_scorecard(fixture_sites: dict[str, str]) -> None:
     audit = audit_json(fixture_sites["flawed"])
 
     card = audit.scorecard
-    # A plain HTTP audit has no axe result for the accessibility rules, and neither
-    # a PageSpeed reading nor a resource list for the performance rules. It reads
-    # no cookies (D3), and mixed content (D4) is measured on HTTPS pages only.
+    # The sample page has no form (A3) and sets no cookie (D3); no PageSpeed reading
+    # is taken here (C1, C2), and mixed content (D4) is measured on HTTPS pages only.
     assert {r.rule_id for r in card.rules if r.status == "not_applicable"} == {
-        "A1",
-        "A2",
         "A3",
-        "A4",
-        "A5",
         "C1",
         "C2",
-        "C3",
-        "C4",
-        "C5",
         "D3",
         "D4",
     }
-    scores = {
-        rule.rule_id: (rule.status, rule.score)
-        for rule in card.rules
-        if rule.status != "not_applicable"
-    }
-    # B1: long title, no description. D1: no redirect, no HSTS, no HTTPS to check.
-    # B3: no share description. B2 and B4 find nothing wrong in what was collected.
-    # D2 and D5: the sample site sends the four headers and discloses no version.
-    # E3: every link text is descriptive. E5: contact and privacy link are there;
-    # the 404 page is not probed on this path, so it stays unmeasured.
-    assert scores == {
-        "B1": ("scored", 0.0),
-        "B2": ("scored", 6.0),
-        "B3": ("scored", 3.0),
-        "B4": ("scored", 5.0),
-        "D1": ("scored", 0.0),
-        "D2": ("scored", 6.0),
-        "D5": ("scored", 2.0),
-        "E3": ("scored", 3.0),
-        "E5": ("scored", pytest.approx(4 / 3)),
-    }
-    assert (card.score, card.max_score) == (pytest.approx(22 + 3 + 4 / 3), 39.0)
-    assert audit.plan.pages == [fixture_sites["flawed"] + "/"]
-    assert {finding.rule_id for finding in audit.findings} == {"B1", "B3", "D1"}
-
-
-def test_good_site_earns_b1_in_full_and_the_hsts_item_of_d1(
-    fixture_sites: dict[str, str],
-) -> None:
-    card = audit_json(fixture_sites["good"]).scorecard
-
     scores = {r.rule_id: r.score for r in card.rules if r.status == "scored"}
-    # The local server speaks plain http only, so D1 keeps one item of three.
+    # A1: an image without a text alternative. A2: low contrast text.
+    # B1: long title, no description. B3: no share description.
+    # C5: the local server compresses nothing. D1: no redirect, no HSTS, no HTTPS.
     assert scores == {
-        "B1": 5.0,
+        "A1": 0.0,
+        "A2": pytest.approx(4 * 17 / 27),
+        "A4": 4.0,
+        "A5": 3.0,
+        "B1": 0.0,
         "B2": 6.0,
-        "B3": 4.0,
+        "B3": 3.0,
         "B4": 5.0,
-        "D1": pytest.approx(2.0),
+        "C3": 4.0,
+        "C4": 3.0,
+        "C5": 0.0,
+        "D1": 0.0,
         "D2": 6.0,
         "D5": 2.0,
         "E3": 3.0,
-        "E5": pytest.approx(4 / 3),  # the 404 page is not probed on this path
+        "E5": 2.0,  # the 404 page is probed on this path
     }
-    assert card.max_score == 39.0
+    assert (card.score, card.max_score) == (pytest.approx(41 + 4 * 17 / 27), 64.0)
+    assert audit.plan.pages == [fixture_sites["flawed"] + "/"]
+    assert {finding.rule_id for finding in audit.findings} == {
+        "A1",
+        "A2",
+        "B1",
+        "B3",
+        "C5",
+        "D1",
+    }
 
 
-def test_scorecard_table_lists_both_rules_and_the_total(
+@pytest.mark.browser
+def test_good_site_loses_points_only_to_the_local_server(
+    fixture_sites: dict[str, str],
+) -> None:
+    audit = audit_json(fixture_sites["good"])
+
+    lost = {
+        r.rule_id: r.score
+        for r in audit.scorecard.rules
+        if r.status == "scored" and r.score < r.weight
+    }
+    # The local server speaks plain http only, so D1 keeps one item of three, and
+    # it compresses nothing (C5).
+    assert lost == {"C5": 0.0, "D1": pytest.approx(2.0)}
+    assert (audit.scorecard.score, audit.scorecard.max_score) == (58.0, 64.0)
+
+
+@pytest.mark.browser
+def test_scorecard_table_lists_the_rules_and_the_total(
     fixture_sites: dict[str, str],
 ) -> None:
     result = runner.invoke(app, ["audit", fixture_sites["flawed"]], env=LOCAL)
 
     assert result.exit_code == 0, result.output
-    assert "26.3 / 39.0" in result.stdout
-    assert "B1" in result.stdout and "D1" in result.stdout
+    assert "43.5 / 64.0" in result.stdout
+    assert all(rule in result.stdout for rule in ("A1", "B1", "D1"))
     assert "Strict-Transport-Security" in result.stdout  # findings carry evidence
 
 
@@ -105,6 +101,7 @@ def test_address_that_is_not_http_is_rejected_before_any_request() -> None:
     assert "Geçersiz adres" in result.stderr
 
 
+@pytest.mark.browser
 def test_refused_start_page_fails_the_audit(fixture_sites: dict[str, str]) -> None:
     # Without the test setting the guard refuses the local address.
     result = runner.invoke(
@@ -115,3 +112,25 @@ def test_refused_start_page_fails_the_audit(fixture_sites: dict[str, str]) -> No
 
     assert result.exit_code == 1
     assert "Başlangıç sayfası açılamadı" in result.stderr
+
+
+@pytest.mark.browser
+def test_pages_option_audits_the_planned_pages_in_the_browser(
+    fixture_sites: dict[str, str],
+) -> None:
+    site = fixture_sites["multipage"]
+    result = runner.invoke(app, ["audit", site, "--pages", "3", "--json"], env=LOCAL)
+    assert result.exit_code == 0, result.output
+    audit = AuditResult.model_validate_json(result.stdout)
+
+    assert len(audit.plan.pages) == 3 and audit.plan.pages[0] == site + "/"
+    accessibility = {
+        r.rule_id: r.score for r in audit.scorecard.rules if r.status == "scored"
+    }
+    # The pages have no form, so A3 is the one accessibility rule left unscored.
+    assert {k: v for k, v in accessibility.items() if k.startswith("A")} == {
+        "A1": 5.0,
+        "A2": 4.0,
+        "A4": 4.0,
+        "A5": 3.0,
+    }

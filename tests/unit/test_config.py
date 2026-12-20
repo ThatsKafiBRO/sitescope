@@ -28,6 +28,7 @@ def test_defaults_build_without_any_environment() -> None:
     assert settings.max_pages_member == 15
     assert settings.page_timeout_seconds == 15
     assert settings.member_audit_timeout_seconds == 8 * 60
+    assert settings.allowlist == ""
 
 
 def test_keys_default_to_empty_and_stay_out_of_repr() -> None:

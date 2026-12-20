@@ -27,5 +27,8 @@ class Settings(BaseSettings):
     page_timeout_seconds: int = 15
     member_audit_timeout_seconds: int = 480
 
+    # E-mail addresses of the accounts with access (team and instructor), comma-separated.
+    allowlist: str = ""
+
     # Tests only: lets the address guard reach local fixture sites.
     allow_private_hosts: bool = False

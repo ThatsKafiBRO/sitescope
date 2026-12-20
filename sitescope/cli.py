@@ -8,7 +8,7 @@ import typer
 
 from sitescope.core.models import AuditRequest, AuditResult, Category
 from sitescope.core.rules import registry
-from sitescope.main import StartPageUnavailable, build_engine
+from sitescope.main import AuditFailed, audit_once
 
 app = typer.Typer(help="Bir web sitesini denetler ve puan kartı üretir.")
 
@@ -33,20 +33,16 @@ def audit(
     ] = False,
 ) -> None:
     """Adresi denetler ve puan kartını yazdırır."""
-    if pages > 1:
-        typer.echo("Not: bu sürüm yalnızca başlangıç sayfasını denetler.", err=True)
     request = AuditRequest(
         url=url, categories=list(get_args(Category)), viewport="mobile"
     )
     try:
-        result = asyncio.run(build_engine().audit(request))
+        result = asyncio.run(audit_once(request, pages))
     except ValueError as error:
         typer.echo(f"Geçersiz adres: {error}", err=True)
         raise typer.Exit(2) from error
-    except StartPageUnavailable as error:
-        typer.echo(
-            f"Başlangıç sayfası açılamadı ya da adres reddedildi: {error}", err=True
-        )
+    except AuditFailed as error:
+        typer.echo(f"Denetim durdu: {error}", err=True)
         raise typer.Exit(1) from error
     typer.echo(result.model_dump_json(indent=2) if as_json else _table(result))
 
