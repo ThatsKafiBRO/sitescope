@@ -4,6 +4,7 @@ from pathlib import Path
 
 from sitescope.core.models import (
     AxeViolation,
+    LinkCheck,
     PageSnapshot,
     RuleResult,
     SiteRef,
@@ -60,3 +61,33 @@ async def evaluate_page(
     site = SiteSnapshot(site=SiteRef(host="example.com", start_url=URL), pages=[page])
     params = load_profile().params[rule.id]
     return await rule.evaluate(RuleContext(site=site, page=page, params=params))
+
+
+def page_snapshot(
+    url: str, html: str, headers: dict[str, str] | None = None
+) -> PageSnapshot:
+    return PageSnapshot(
+        url=url,
+        final_url=url,
+        status=200,
+        redirect_chain=[],
+        headers=headers or {},
+        html=html,
+    )
+
+
+async def evaluate_site(
+    rule: Rule,
+    pages: list[PageSnapshot],
+    sitemap_urls: list[str] | None = None,
+    link_checks: list[LinkCheck] | None = None,
+) -> RuleResult:
+    """Run a site rule on the given pages with the default profile's parameters."""
+    site = SiteSnapshot(
+        site=SiteRef(host="example.com", start_url=URL),
+        pages=pages,
+        sitemap_urls=sitemap_urls,
+        link_checks=link_checks,
+    )
+    params = load_profile().params[rule.id]
+    return await rule.evaluate(RuleContext(site=site, page=None, params=params))

@@ -17,7 +17,7 @@ def audit_json(url: str) -> AuditResult:
     return AuditResult.model_validate_json(result.stdout)
 
 
-def test_flawed_site_gets_a_two_rule_scorecard_with_no_points(
+def test_flawed_site_scorecard_over_plain_http(
     fixture_sites: dict[str, str],
 ) -> None:
     audit = audit_json(fixture_sites["flawed"])
@@ -37,10 +37,17 @@ def test_flawed_site_gets_a_two_rule_scorecard_with_no_points(
         if rule.status != "not_applicable"
     }
     # B1: long title, no description. D1: no redirect, no HSTS, no HTTPS to check.
-    assert scores == {"B1": ("scored", 0.0), "D1": ("scored", 0.0)}
-    assert (card.score, card.max_score) == (0.0, 11.0)
+    # B3: no share description. B2 and B4 find nothing wrong in what was collected.
+    assert scores == {
+        "B1": ("scored", 0.0),
+        "B2": ("scored", 6.0),
+        "B3": ("scored", 3.0),
+        "B4": ("scored", 5.0),
+        "D1": ("scored", 0.0),
+    }
+    assert (card.score, card.max_score) == (14.0, 26.0)
     assert audit.plan.pages == [fixture_sites["flawed"] + "/"]
-    assert {finding.rule_id for finding in audit.findings} == {"B1", "D1"}
+    assert {finding.rule_id for finding in audit.findings} == {"B1", "B3", "D1"}
 
 
 def test_good_site_earns_b1_in_full_and_the_hsts_item_of_d1(
@@ -50,8 +57,14 @@ def test_good_site_earns_b1_in_full_and_the_hsts_item_of_d1(
 
     scores = {r.rule_id: r.score for r in card.rules if r.status == "scored"}
     # The local server speaks plain http only, so D1 keeps one item of three.
-    assert scores == {"B1": 5.0, "D1": pytest.approx(2.0)}
-    assert card.max_score == 11.0
+    assert scores == {
+        "B1": 5.0,
+        "B2": 6.0,
+        "B3": 4.0,
+        "B4": 5.0,
+        "D1": pytest.approx(2.0),
+    }
+    assert card.max_score == 26.0
 
 
 def test_scorecard_table_lists_both_rules_and_the_total(
@@ -60,7 +73,7 @@ def test_scorecard_table_lists_both_rules_and_the_total(
     result = runner.invoke(app, ["audit", fixture_sites["flawed"]], env=LOCAL)
 
     assert result.exit_code == 0, result.output
-    assert "0.0 / 11.0" in result.stdout
+    assert "14.0 / 26.0" in result.stdout
     assert "B1" in result.stdout and "D1" in result.stdout
     assert "Strict-Transport-Security" in result.stdout  # findings carry evidence
 

@@ -104,3 +104,63 @@ class B1Page:
             ),
             findings=findings,
         )
+
+
+@register
+class B1Site:
+    # shortcut: the profile has one B1 weight, so this result shares the id and is
+    # averaged with the page results; give it its own weight once the profile has one.
+    id = "B1"
+    title = "Başlık ve açıklama"
+    category: Category = "B"
+    scope: Scope = "site"
+    needs = frozenset({Need.DOM})
+
+    async def evaluate(self, ctx: RuleContext) -> RuleResult:
+        # Pages without a title are the page part's finding, not a duplicate.
+        titled: dict[str, list[tuple[str, str]]] = {}
+        for page in ctx.site.pages:
+            node = LexborHTMLParser(page.html).css_first("title")
+            text = node.text().strip() if node else ""
+            if text:
+                titled.setdefault(text.casefold(), []).append((page.url, text))
+        total = sum(len(group) for group in titled.values())
+        if total < 2:
+            return RuleResult(
+                rule_id=self.id,
+                page_url=None,
+                status="not_applicable",
+                ratio=None,
+                measured={"pages": total},
+                explanation="Başlıkları karşılaştırmak için en az iki sayfa gerekir.",
+                findings=[],
+            )
+
+        findings = [
+            Finding(
+                rule_id=self.id,
+                severity="moderate",
+                page_url=url,
+                message=f"Bu başlık {len(group)} sayfada aynı.",
+                selector="title",
+                snippet=text,
+            )
+            for group in titled.values()
+            if len(group) > 1
+            for url, text in group
+        ]
+        ratio = 0.0 if findings else 1.0
+        return RuleResult(
+            rule_id=self.id,
+            page_url=None,
+            status="scored",
+            ratio=ratio,
+            measured={"pages": total, "duplicate_pages": len(findings)},
+            explanation=(
+                f"{total} sayfanın {len(findings)} tanesinde başlık başka bir "
+                f"sayfayla aynı (hepsi benzersiz olmalı; oran {ratio:.2f})."
+                if findings
+                else f"{total} sayfanın başlıkları benzersiz (oran {ratio:.2f})."
+            ),
+            findings=findings,
+        )

@@ -8,15 +8,17 @@ import sitescope.core.rules as rules_package
 from sitescope.core.models import Category
 from sitescope.core.rules.base import Need, Rule, Scope
 
-_rules: dict[str, Rule] = {}
+# Keyed by id and scope: B1 is one page rule and one site rule under the same id.
+_rules: dict[tuple[str, Scope], Rule] = {}
 
 
 def register[R: Rule](cls: type[R]) -> type[R]:
-    """Class decorator: instantiate the rule and store it under its id."""
+    """Class decorator: instantiate the rule and store it under its id and scope."""
     rule = cls()
-    if rule.id in _rules:
+    key = (rule.id, rule.scope)
+    if key in _rules:
         raise ValueError(f"rule id {rule.id!r} is already registered")
-    _rules[rule.id] = rule
+    _rules[key] = rule
     return cls
 
 
