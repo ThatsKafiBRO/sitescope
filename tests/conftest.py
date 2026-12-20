@@ -1,14 +1,30 @@
-"""Shared fixtures: the sample sites served from a local HTTP server."""
+"""Shared fixtures: the sample sites served from a local HTTP server, and a
+guard that fails any test reaching past this machine."""
 
+import asyncio
+import ipaddress
 import json
+import socket
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 import pytest
+
+try:
+    import httpx2
+except ImportError:  # until httpx2 is a dependency the code and respx share httpx
+    pass
+else:
+    # respx patches httpcore; the alias points it at the library the code really uses.
+    httpx2.alias_httpx()
+
+# Loaded here, not from its entry point: respx imports httpx and has to see the alias.
+pytest_plugins = ["respx.plugin"]
 
 SITES_DIR = Path(__file__).parent / "fixtures" / "sites"
 # Replaced with the site's local address in text files (canonical, sitemap, robots.txt).
@@ -22,6 +38,8 @@ CONTENT_TYPES = {
 }
 # Describe the site to the tests; never served.
 NOT_SERVED = {"headers.json", "README.md"}
+# Hosts that name this machine; None and "" are getaddrinfo's own spellings of it.
+LOCAL_NAMES = (None, "", "localhost", b"localhost")
 
 
 class SiteHandler(BaseHTTPRequestHandler):
@@ -73,6 +91,54 @@ class SiteHandler(BaseHTTPRequestHandler):
         if not inside_root or not file.is_file() or file.name in NOT_SERVED:
             return None
         return file
+
+
+def _ip(host: object) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    if isinstance(host, bytes):
+        host = host.decode()
+    try:
+        return ipaddress.ip_address(str(host).partition("%")[0])
+    except ValueError:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def no_outside_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lookup of, or a connection to, anything but this machine fails the test."""
+
+    def refuse(host: object) -> None:
+        # Not an Exception: the code under test cannot swallow it as a failed fetch.
+        pytest.fail(f"test tried to reach {host!r} over the real network")
+
+    def guarded_connect(connect: Callable[..., Any]) -> Callable[..., Any]:
+        def checked(*args: Any) -> Any:
+            address = args[-1]
+            # Unix socket paths are strings; IP sockets take (host, port, ...).
+            if isinstance(address, tuple) and address[0] not in LOCAL_NAMES:
+                ip = _ip(address[0])
+                if ip is None or not ip.is_loopback:
+                    refuse(address[0])
+            return connect(*args)
+
+        return checked
+
+    def guarded_lookup(host: object, *args: Any, **kwargs: Any) -> Any:
+        # Resolving an IP literal asks nobody; a name goes to a DNS server.
+        if host not in LOCAL_NAMES and _ip(host) is None:
+            refuse(host)
+        return lookup(host, *args, **kwargs)
+
+    lookup = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_lookup)
+    for name in ("connect", "connect_ex"):
+        connect = getattr(socket.socket, name)
+        monkeypatch.setattr(socket.socket, name, guarded_connect(connect))
+    # The default loop on Windows connects through the proactor, not socket.connect.
+    proactor = getattr(asyncio, "ProactorEventLoop", None)
+    if proactor is not None:
+        monkeypatch.setattr(
+            proactor, "sock_connect", guarded_connect(proactor.sock_connect)
+        )
 
 
 @pytest.fixture(scope="session")

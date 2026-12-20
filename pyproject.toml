@@ -40,7 +40,7 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-m 'not browser and not live'"
+addopts = "-p no:respx -m 'not browser and not live'"
 markers = [
     "browser: needs a real Chromium, runs against the local fixture sites",
     "live: calls a real AI provider or external service, never run in CI",
