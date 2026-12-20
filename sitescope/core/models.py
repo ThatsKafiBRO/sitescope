@@ -96,6 +96,7 @@ class SiteSnapshot(Model):
     site: SiteRef
     pages: list[PageSnapshot]
     sitemap_urls: list[str] | None = None
+    robots_txt_found: bool | None = None  # None: the request got no response
     link_checks: list[LinkCheck] | None = None
     probes: Probes | None = None
     pagespeed: dict[str, PerfMetrics] = {}  # keyed by page url

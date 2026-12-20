@@ -80,6 +80,21 @@ def _number(params: Mapping[str, JsonValue], name: str) -> float:
     return value
 
 
+def _robots_txt(rule_id: str, start_url: str, found: bool | None) -> Item:
+    if found is None:
+        return ("robots.txt", None, [])
+    if found:
+        return ("robots.txt", 1.0, [])
+    finding = Finding(
+        rule_id=rule_id,
+        severity="moderate",
+        page_url=start_url,
+        message="robots.txt dosyası yok.",
+        resource_url=urljoin(start_url, "/robots.txt"),
+    )
+    return ("robots.txt", 0.0, [finding])
+
+
 def _sitemap(rule_id: str, start_url: str, urls: list[str] | None) -> Item:
     if urls is None:
         return ("site haritası", None, [])
@@ -204,9 +219,7 @@ class B2:
             self.id,
             None,
             [
-                # shortcut: the site snapshot does not carry robots.txt, so this item
-                # is unmeasured; judge it once the snapshot holds the file.
-                ("robots.txt", None, []),
+                _robots_txt(self.id, start_url, site.robots_txt_found),
                 _sitemap(self.id, start_url, site.sitemap_urls),
                 _canonical(self.id, site.pages),
                 _noindex(self.id, site.pages),
