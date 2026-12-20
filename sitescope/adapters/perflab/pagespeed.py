@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from statistics import median
 from typing import Any
 
-import httpx
+import httpx2
 
 from sitescope.core.models import PerfMetrics, Viewport
 
@@ -44,7 +44,7 @@ class PageSpeedClient:
     async def read(self, urls: list[str], viewport: Viewport) -> dict[str, Reading]:
         """Lab values and real-user data per page; an unmeasured page is left out."""
         pages = urls[:MAX_PAGES]
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx2.AsyncClient(timeout=self._timeout) as client:
             readings = await asyncio.gather(
                 *(
                     self._page(
@@ -56,7 +56,7 @@ class PageSpeedClient:
         return {url: reading for url, reading in zip(pages, readings) if reading}
 
     async def _page(
-        self, client: httpx.AsyncClient, url: str, viewport: Viewport, runs: int
+        self, client: httpx2.AsyncClient, url: str, viewport: Viewport, runs: int
     ) -> Reading | None:
         # TODO: check with a live call whether consecutive requests for one address
         # give separate measurements or the same stored answer.
@@ -74,7 +74,7 @@ class PageSpeedClient:
         )
 
     async def _run(
-        self, client: httpx.AsyncClient, url: str, viewport: Viewport
+        self, client: httpx2.AsyncClient, url: str, viewport: Viewport
     ) -> Reading | None:
         params = {"url": url, "strategy": viewport, "category": "performance"}
         if self._api_key:
@@ -82,7 +82,7 @@ class PageSpeedClient:
         try:
             response = await client.get(ENDPOINT, params=params)
             payload = response.json() if response.status_code == 200 else None
-        except (httpx.HTTPError, ValueError) as failed:
+        except (httpx2.HTTPError, ValueError) as failed:
             # Only the error type: the request address carries the key.
             logger.warning("pagespeed gave no answer: %s", type(failed).__name__)
             return None
