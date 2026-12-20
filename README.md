@@ -56,6 +56,44 @@ Ayarlar `.env` dosyasından okunur; örnek dosya `.env.example` **yakında** ekl
 
 Çalıştırma komutları ve ekran görüntüleri ilgili parçalar tamamlandıkça buraya eklenecek.
 
+## Hız
+
+10 sayfalık bir denetim için tasarım hedefleri ve yayındaki serviste ölçülen değerler. Ölçülmemiş değer yazılmaz.
+
+| An | Hedef | Ölçülen | Betik çıktısındaki satır |
+|---|---|---|---|
+| İlk sayfanın puanı ekranda | 5–8 saniye | TODO (Y86: yayında ölçülecek) | `first_page_seconds` |
+| Kendi tarayıcımızın kuralları tamam | 40–60 saniye | TODO (Y86: yayında ölçülecek) | `last_page_seconds` |
+| AI sonuçları eklendi | 10–15 saniye daha | TODO (Y86: yayında ölçülecek) | `last_ai_rule_seconds` − `last_page_seconds` |
+| Önbellekten sonuç | 1 saniyenin altı | TODO (Y86: yayında ölçülecek) | `repeat_end_seconds` |
+| Uygulama uykudayken ilk istek | 5–10 saniye ek bekleme | TODO (Y86: yayında ölçülecek) | `first_request_seconds` |
+| En yüksek bellek (2 GiB sınırında) | – | TODO (Y86: yayında ölçülecek) | Cloud Run ölçümleri |
+
+Ölçülen sayfa sayısı, site, tarih ve hesap türü: TODO (Y86: ölçümle birlikte yazılacak).
+
+### Nasıl ölçülür
+
+Betik yayındaki servisten aynı denetimi iki kez ister ve ilerleme olaylarının geliş anlarını, denetim istendiği
+andan başlayarak saniye cinsinden yazar; ikinci denetim önbellekten gelir.
+
+```bash
+export MEASURE_SESSION=<oturum çerezinin değeri>   # giriş yapmış hesap; yoksa ziyaretçi olarak ölçer
+uv run python scripts/measure_audit.py <site adresi> --service <servis adresi>
+```
+
+- Sayfa sayısını servis hesaba göre belirler: ziyaretçide en çok 5, üyede en çok 15. 10 sayfalık ölçüm için giriş
+  yapılır ve yaklaşık 10 sayfalı bir site seçilir; açılan sayfa sayısı çıktının `audit:` satırında yazar.
+- AI satırı yalnızca giriş yapmış hesapta ölçülür. `MEASURE_SESSION`, tarayıcıda giriş yaptıktan sonra geliştirici
+  araçlarından okunan `sitescope_session` çerezinin değeridir; gizli tutulur, bir yere yazılmaz.
+- `last_page_seconds` son sayfanın puanının geldiği andır. Süre kuralları (C1 ve C2) PageSpeed cevabıyla daha sonra
+  eklenir; denetimin tamamı `end_seconds` satırıdır.
+- `repeat:` satırında `from the cache` yazmıyorsa ikinci denetim önbellekten gelmemiştir; değer önbellek süresi sayılmaz.
+- Servis en az bir örnekle çalıştığı için uyku durumu olağan kullanımda oluşmaz. `first_request_seconds` ancak servis
+  o anda hiç örnek çalıştırmıyorsa (en az örnek sayısı geçici olarak 0 yapılıp boşta beklenirse) uykudan uyanma süresidir.
+- Bellek, denetim sürerken Cloud Run'ın ölçümler sayfasındaki konteyner bellek kullanımından okunur. Aynı betik
+  `--service` verilmeden konteynerin içinde çalıştırılırsa denetimi kendisi yürütür ve en yüksek belleği de yazar.
+- Hedef siteye nezaket: denetlenen site, robots.txt'i izin veren ve sahibinin rahatsız olmayacağı bir site olmalıdır.
+
 ## Mimari
 
 Hexagonal yapı: saf bir çekirdek, dış bağımlılıklar arayüzlerin (port) arkasında. Bağımlılık kuralı: `core` hiçbir şeyi
