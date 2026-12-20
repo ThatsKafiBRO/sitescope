@@ -201,7 +201,9 @@ async def test_metadata_is_blocked_on_a_local_page_behind_a_redirect_and_in_a_fr
     inner_site.pages["/frame"] = (
         b'<!doctype html><title>Frame</title><script src="http://metadata.google.internal/x.js"></script>'
     )
-    browser = PlaywrightBrowser(timeout_seconds=10, allow_private_hosts=True)
+    browser = PlaywrightBrowser(
+        timeout_seconds=10, allow_private_hosts=True, resolve=resolve
+    )
     session = await browser.open_context()
     try:
         page = await browser.snapshot(session, inner_site.url + "/")
