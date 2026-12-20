@@ -56,9 +56,10 @@ _INLINE = [
 
 
 def visible_text(html: str) -> str:
-    """The text of the page body with single spaces; what the AI reviews."""
-    # shortcut: menus and footers are still in and nothing is cut by length; read
-    # the collected main text instead once the page collection extracts it.
+    """The text of the page body with single spaces.
+
+    The AI reviews the main part of it; what the AI quotes is looked up in all of it.
+    """
     tree = LexborHTMLParser(html)
     tree.strip_tags(_NOT_TEXT)
     # An inline element must not split the word or the sentence it sits in.

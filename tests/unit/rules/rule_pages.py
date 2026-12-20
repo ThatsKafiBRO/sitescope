@@ -1,10 +1,12 @@
 """Shared helpers of the rule tests: evaluate one rule on one built page snapshot."""
 
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 
 from pydantic import JsonValue
 
+from sitescope.adapters.browser.text_extract import extract_text
 from sitescope.adapters.llm.mock import MockClient
 from sitescope.app.tasks.page_review import review_page
 from sitescope.core.models import (
@@ -23,6 +25,8 @@ FIXTURES = Path(__file__).parents[2] / "fixtures"
 SITES_DIR = FIXTURES / "sites"
 RECORDINGS = FIXTURES / "llm"
 URL = "https://example.com/"
+# The page text as the application reads it for the AI; no test page reaches the limit.
+EXTRACT = partial(extract_text, max_chars=20_000)
 
 # What a real Chromium run of axe reports for the flawed sample site's start page;
 # the browser test of the axe collection asserts exactly these two entries.
@@ -58,7 +62,7 @@ def recorded_page(name: str) -> PageSnapshot:
 
 async def recorded_review(page: PageSnapshot) -> dict[str, JsonValue]:
     """The page's AI answers, replayed from the recordings; no model is called."""
-    return await review_page(MockClient(RECORDINGS), page)
+    return await review_page(MockClient(RECORDINGS), EXTRACT, page)
 
 
 async def evaluate_page(

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     # TODO: set from the measured duration of live calls.
     llm_timeout_seconds: int = 60
 
+    # Characters of one page's main text the AI is sent. The architecture document
+    # names the limit without a value; this one is a placeholder, not a measurement.
+    # TODO: set from the model's input limit and the measured cost of live calls.
+    max_page_text_chars: int = 20_000
+
     # Starting values from the architecture document.
     max_pages_anonymous: int = 5
     max_pages_member: int = 15

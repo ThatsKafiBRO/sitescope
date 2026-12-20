@@ -13,6 +13,7 @@ from importlib.metadata import version
 from fastapi import FastAPI, HTTPException, Request
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
+from sitescope.adapters.browser.text_extract import extract_text
 from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.http.probes import CertificateCheck, check_links, run_probes
 from sitescope.adapters.llm.claude import ClaudeClient
@@ -95,6 +96,7 @@ async def _collect(
     profile: Profile,
     certificate_valid: CertificateCheck,
     llm: LLMClient,
+    max_page_text_chars: int,
     on_page: OnPage | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -118,7 +120,9 @@ async def _collect(
             certificate_valid=certificate_valid,
             max_bytes=_MAX_HTML_BYTES,
         ),
-        review=partial(review_page, llm),
+        review=partial(
+            review_page, llm, partial(extract_text, max_chars=max_page_text_chars)
+        ),
         time_limit_seconds=time_limit_seconds,
         clock=clock,
         previous=previous,
@@ -178,6 +182,7 @@ class AuditLine:
     events: AuditEvents
     profile: Profile
     max_pages: int
+    max_page_text_chars: int
     site_limit: SiteRateLimit
     time_limit_seconds: float | None = None
     # The pages and seconds of one audit, from the account and the page count asked
@@ -358,6 +363,7 @@ class AuditLine:
             profile=self.profile,
             certificate_valid=self.certificate_valid,
             llm=llm,
+            max_page_text_chars=self.max_page_text_chars,
             on_page=on_page,
             time_limit_seconds=time_limit,
             clock=self.clock,
@@ -456,6 +462,7 @@ async def audit_once(
             profile=profile,
             certificate_valid=http.certificate_valid,
             llm=(llm := build_llm(settings)),
+            max_page_text_chars=settings.max_page_text_chars,
         )
     finally:
         await browser.close()
@@ -533,6 +540,7 @@ def build_app(
         events=events,
         profile=load_profile(),
         max_pages=settings.max_pages_anonymous,
+        max_page_text_chars=settings.max_page_text_chars,
         site_limit=site_limit or SiteRateLimit(storage),
         certificate_valid=certificate_valid or _no_handshake,
         time_limit_seconds=audit_time_limit(
