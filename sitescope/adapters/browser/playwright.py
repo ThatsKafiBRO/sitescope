@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.async_api import Browser as Chromium
@@ -11,7 +12,7 @@ from playwright.async_api import Error as PlaywrightError
 from pydantic import ValidationError
 
 from sitescope.adapters.http.client import Resolver, resolve_host
-from sitescope.core.models import PageSnapshot, PerfMetrics, Viewport
+from sitescope.core.models import AxeViolation, PageSnapshot, PerfMetrics, Viewport
 from sitescope.core.urlguard import check_address, normalize
 from sitescope.ports.browser import BrowserSession
 
@@ -47,6 +48,27 @@ async (pauseMs) => {
     scrollTo(0, y);
     await new Promise((resolve) => setTimeout(resolve, pauseMs));
   }
+}
+"""
+
+# The pinned axe-core build; its version, source and digest are in vendor/README.md.
+_AXE_SOURCE = (Path(__file__).parent / "vendor" / "axe.min.js").read_text(
+    encoding="utf-8"
+)
+
+# One entry per failing element. A target has one selector per frame or shadow root on
+# the way to the element; they are joined outermost first.
+_RUN_AXE = """
+async () => {
+  const results = await axe.run(document, { resultTypes: ["violations"] });
+  return results.violations.flatMap((violation) =>
+    violation.nodes.map((node) => ({
+      rule: violation.id,
+      impact: node.impact ?? violation.impact,
+      selector: node.target.flat().join(" "),
+      snippet: node.html,
+    }))
+  );
 }
 """
 
@@ -188,6 +210,18 @@ class PlaywrightBrowser:
             perf = PerfMetrics.model_validate(measured)
         except ValidationError:  # the page replaced the measurements with its own value
             perf = None
+        # After the document is read, so nothing axe does can show up in the HTML.
+        violations: list[AxeViolation] | None = None
+        try:
+            async with asyncio.timeout(self._timeout):
+                await page.evaluate(_AXE_SOURCE)
+                found = await page.evaluate(_RUN_AXE)
+            violations = [AxeViolation.model_validate(entry) for entry in found]
+        except (TimeoutError, PlaywrightError, ValidationError) as error:
+            # The page is kept; None tells the rules that accessibility was not checked.
+            logger.warning(
+                "axe did not finish: url=%s error=%s", url, type(error).__name__
+            )
         return PageSnapshot(
             url=url,
             final_url=response.url,
@@ -195,5 +229,6 @@ class PlaywrightBrowser:
             redirect_chain=chain,
             headers=headers,
             html=html,
+            axe_violations=violations,
             perf=perf,
         )
