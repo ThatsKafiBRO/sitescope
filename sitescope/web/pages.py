@@ -1,9 +1,9 @@
 """Server-rendered pages: a Jinja shell filled from an audit result."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -13,7 +13,9 @@ from fastapi.templating import Jinja2Templates
 
 from sitescope.core.models import AuditResult, Category, Model
 from sitescope.core.urlguard import Reason, check_address, normalize
-from sitescope.ports.storage import AccessLevel
+from sitescope.ports.storage import AccessLevel, User
+from sitescope.web.api import STORED_DATA
+from sitescope.web.auth import current_user
 
 ResultLoader = Callable[[str], Awaitable[AuditResult | None]]
 
@@ -49,6 +51,27 @@ class AuditForm:
         return self.max_pages_member if level == "standard" else None
 
 
+class SitesLeft(Protocol):
+    """New sites a standard member can still audit in the day and in the week."""
+
+    @property
+    def day(self) -> int: ...
+
+    @property
+    def week(self) -> int: ...
+
+
+@dataclass(frozen=True)
+class AccountPages:
+    """What the account pages need; wired in the composition root."""
+
+    # None for an account with access: it has no site limit.
+    sites_left: Callable[[User], Awaitable[SitesLeft | None]]
+    providers: Sequence[
+        str
+    ] = ()  # the sign-in providers that are wired: github, google
+
+
 _HERE = Path(__file__).parent
 _SAMPLE_RESULT = _HERE.parents[1] / "tests" / "fixtures" / "sample_audit_result.json"
 
@@ -71,6 +94,7 @@ _VIEWPORT_NAMES = {
     "both": "İkisi birden",
 }
 _MODEL_NAMES = {"auto": "Otomatik", "gemini": "Gemini", "claude": "Claude"}
+_PROVIDER_NAMES = {"github": "GitHub", "google": "Google"}
 
 _BAD_ADDRESS = "Adres geçersiz."
 # Keyed by the messages of urlguard.normalize; an unknown one falls back to _BAD_ADDRESS.
@@ -221,13 +245,53 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
         return RedirectResponse(f"/a/{audit_id}", status_code=303)
 
 
+def _add_account(app: FastAPI, account: AccountPages) -> None:
+    """The pages in front of the account endpoints, which do the work and word the
+    answers: none of them tells whether an address has an account."""
+    app.state.account_pages = True  # the header links to them
+    providers = {name: _PROVIDER_NAMES[name] for name in account.providers}
+
+    def add(path: str, template: str) -> None:
+        async def show(request: Request) -> HTMLResponse:
+            context = {"providers": providers}
+            return _templates.TemplateResponse(request, template, context)
+
+        app.add_api_route(path, show, methods=["GET"], response_class=HTMLResponse)
+
+    add("/register", "register.html")
+    add("/login", "login.html")
+    # The mailed links open these two; the token after their "#" stays in the browser.
+    add("/auth/verify", "verify.html")
+    add("/auth/reset", "reset.html")
+
+    @app.get("/account", response_class=HTMLResponse)
+    async def account_page(request: Request) -> Response:
+        user = current_user(request)
+        if user is None:
+            return RedirectResponse("/login", status_code=303)
+        context = {"user": user, "sites_left": await account.sites_left(user)}
+        return _templates.TemplateResponse(request, "account.html", context)
+
+
 def add_pages(
-    app: FastAPI, load_result: ResultLoader, form: AuditForm | None = None
+    app: FastAPI,
+    load_result: ResultLoader,
+    form: AuditForm | None = None,
+    account: AccountPages | None = None,
 ) -> None:
-    """Add the pages and their static files; the home page form when one is given."""
+    """Add the pages and their static files; the home page form and the account
+    pages when they are given."""
     app.mount("/static", StaticFiles(directory=_HERE / "static"), name="static")
     if form is not None:
         _add_form(app, form)
+    if account is not None:
+        _add_account(app, account)
+
+    @app.get("/privacy", response_class=HTMLResponse)
+    async def privacy_page(request: Request) -> HTMLResponse:
+        return _templates.TemplateResponse(
+            request, "privacy.html", {"stored_data": STORED_DATA}
+        )
 
     async def loaded(audit_id: str) -> AuditResult:
         result = await load_result(audit_id)
