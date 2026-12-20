@@ -166,6 +166,21 @@ async def test_deleted_audit_is_gone(storage: Storage, result: AuditResult) -> N
     assert await storage.get_audit("a1") is None
 
 
+async def test_audits_of_lists_the_users_stored_audits_oldest_first(
+    storage: Storage, result: AuditResult
+) -> None:
+    await storage.save_user(USER)
+    await storage.save_audit("b-first", "u1", result)
+    await storage.save_audit("a-second", "u1", result)
+    await storage.save_audit("anonymous", None, result)
+    await storage.save_audit("deleted", "u1", result)
+
+    await storage.delete_audit("deleted")
+
+    assert await storage.audits_of("u1") == ["b-first", "a-second"]
+    assert await storage.audits_of("nobody") == []
+
+
 async def test_sites_since_counts_distinct_sites_in_the_window(
     storage: Storage,
 ) -> None:

@@ -110,7 +110,8 @@ async def test_the_line_skips_the_pages_left_when_the_time_limit_passes() -> Non
     )
 
     audit_id = await line.start(
-        AuditRequest(url="http://multipage.test", categories=["A"], viewport="mobile")
+        AuditRequest(url="http://multipage.test", categories=["A"], viewport="mobile"),
+        "u1",
     )
     while (status := line.status(audit_id)) and status.status != "done":
         assert status.status != "failed"
@@ -119,3 +120,5 @@ async def test_the_line_skips_the_pages_left_when_the_time_limit_passes() -> Non
     skipped = [data["skipped"] for name, data in events.log(audit_id) if name == "page"]
     assert [reason is None for reason in skipped] == [True, True, True, False, False]
     assert "Süre sınırı doldu" in str(skipped[-1])
+    # Stored under the account that asked, so it is still theirs after a restart.
+    assert await storage.audits_of("u1") == [audit_id]

@@ -126,10 +126,10 @@ class AuditLine:
     clock: Callable[[], float] = time.monotonic
     jobs: JobManager = field(default_factory=JobManager)
 
-    async def start(self, request: AuditRequest) -> str:
+    async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
         audit_id = str(uuid.uuid4())
         self.events.publish(audit_id, "step", {"step": "queued"})
-        await self.jobs.submit(audit_id, partial(self._run, audit_id, request))
+        await self.jobs.submit(audit_id, partial(self._run, audit_id, request, user_id))
         return audit_id
 
     def status(self, audit_id: str) -> AuditStatus | None:
@@ -140,13 +140,14 @@ class AuditLine:
             status=job.status, position=self.jobs.position(audit_id), error=job.error
         )
 
-    async def _run(self, audit_id: str, request: AuditRequest) -> None:
+    async def _run(
+        self, audit_id: str, request: AuditRequest, user_id: str | None
+    ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
             result = await self._audit(request, publish)
             publish("step", {"step": "save"})
-            # No accounts yet: every audit is stored as an anonymous one.
-            await self.storage.save_audit(audit_id, None, result)
+            await self.storage.save_audit(audit_id, user_id, result)
         except AuditFailed as error:
             publish("error", {"message": str(error)})
             raise

@@ -23,10 +23,11 @@ WEEK = timedelta(days=7)
 
 # shortcut: the storage port records sites per user only, so the audits of visitors
 # are kept under this account that nobody can sign in to; give them their own table
-# once the port grows one.
+# once the port grows one. Its address is not an e-mail address on purpose: nobody
+# can register it or get it from a sign-in provider, so the row stays ours.
 _VISITORS = User(
     id="visitor-audits",
-    email="visitor-audits@sitescope.invalid",
+    email="visitor-audits",
     display_name="SiteScope",
 )
 
