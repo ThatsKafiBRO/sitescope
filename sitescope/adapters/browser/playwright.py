@@ -35,6 +35,7 @@ from sitescope.core.models import (
     AxeViolation,
     CollectionNote,
     Cookie,
+    FocusCheck,
     PageSnapshot,
     PerfMetrics,
     Resource,
@@ -199,6 +200,54 @@ _IMAGES = """
 """
 # shortcut: as with the targets, a page with more images is judged by its first ones.
 _IMAGE_LIMIT = 500
+
+# From the architecture document: the Tab key walks the first ten focusable elements,
+# as the last step of collection and for two seconds at most.
+_FOCUS_STEPS = 10
+_FOCUS_SECONDS = 2
+# The element the Tab key just reached: does it look different with the focus than
+# without? What counts is the outline, the shadow, the border and the background; a
+# side that is not drawn compares as "none" whatever colour it would have. A style
+# that fades in would still look unfocused at the moment it is read, so the element's
+# transitions are finished first; nothing is added to the page for it, which a content
+# security policy would refuse. null when the focus is on no element of the page.
+_FOCUS_CHECK = (
+    """
+() => {
+"""
+    + _SELECTOR_OF
+    + """
+  const element = document.activeElement;
+  if (!element || element === document.body || element === document.documentElement) {
+    return null;
+  }
+  const drawn = (style, width, color) =>
+    style === "none" || parseFloat(width) === 0 ? "none" : `${style} ${width} ${color}`;
+  const look = () => {
+    getComputedStyle(element).outlineStyle;  // starts what the change of focus fades
+    for (const running of element.getAnimations()) {
+      if (running instanceof CSSTransition) running.finish();
+    }
+    const s = getComputedStyle(element);
+    return [
+      drawn(s.outlineStyle, s.outlineWidth, s.outlineColor),
+      s.boxShadow,
+      ...["Top", "Right", "Bottom", "Left"].map((side) =>
+        drawn(s[`border${side}Style`], s[`border${side}Width`], s[`border${side}Color`])
+      ),
+      s.backgroundColor,
+      s.backgroundImage,
+    ].join("|");
+  };
+  const focused = look();
+  element.blur();
+  const plain = look();
+  // Back, so the next Tab goes on from here.
+  element.focus({ preventScroll: true });
+  return { selector: selectorOf(element), indicator: focused !== plain };
+}
+"""
+)
 
 # The pinned axe-core build; its version, source and digest are in vendor/README.md.
 _AXE_SOURCE = (Path(__file__).parent / "vendor" / "axe.min.js").read_text(
@@ -506,6 +555,31 @@ class PlaywrightBrowser:
         except PlaywrightError:  # the page went away while its request was checked
             pass
 
+    async def _focus_walk(self, page: Page, url: str) -> list[FocusCheck] | None:
+        """What the first elements the Tab key reaches look like with the focus.
+
+        The last step of collection: the key presses reach the page's own scripts.
+        Cut short, it keeps what it has; None when it has nothing.
+        """
+        checks: list[FocusCheck] = []
+        try:
+            async with asyncio.timeout(_FOCUS_SECONDS):
+                for _ in range(_FOCUS_STEPS):
+                    await page.keyboard.press("Tab")
+                    reached = await page.evaluate(_FOCUS_CHECK)
+                    if reached is None:
+                        break  # the focus left the page: no further element
+                    check = FocusCheck.model_validate(reached)
+                    if check.selector in {seen.selector for seen in checks}:
+                        break  # the focus is going round
+                    checks.append(check)
+        except (TimeoutError, PlaywrightError, ValidationError) as error:
+            logger.warning(
+                "focus walk cut short: url=%s error=%s", url, type(error).__name__
+            )
+            return checks or None
+        return checks
+
     async def _collect(
         self, session: PlaywrightSession, page: Page, url: str, target: str
     ) -> PageSnapshot:
@@ -654,6 +728,7 @@ class PlaywrightBrowser:
                 url,
                 type(error).__name__,
             )
+        focus_checks = await self._focus_walk(page, url)
         notes: list[CollectionNote] = []
         if cut_short:
             notes.append("partial_load")
@@ -684,5 +759,6 @@ class PlaywrightBrowser:
             overflow_px=overflow_px,
             tap_targets=tap_targets,
             images=images,
+            focus_checks=focus_checks,
             notes=notes,
         )

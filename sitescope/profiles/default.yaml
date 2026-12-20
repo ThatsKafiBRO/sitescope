@@ -31,6 +31,9 @@ rules:
     weight: 4
   A5:  # keyboard and focus, 3 items
     weight: 3
+    # Share of the elements the Tab key reached (the first 10) that must show a
+    # focus indicator: 4 of 10.
+    params: {focus_indicator_min_ratio: 0.4}
 
   # B - SEO
   B1:  # title and description, 3 items

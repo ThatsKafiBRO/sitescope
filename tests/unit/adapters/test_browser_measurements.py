@@ -226,3 +226,76 @@ async def test_the_image_rule_scores_what_the_browser_measured(
         True,
         False,
     ]
+
+
+# The stylesheet takes the outline away from every element; two of them put
+# something else in its place.
+FOCUS_STYLES = (
+    b":focus { outline: none; } a, button { transition: all 5s; }"
+    b"#shadow:focus { box-shadow: 0 0 0 3px blue; }"
+    b"#filled:focus { background: yellow; }"
+)
+FOCUS = {
+    "/": html(
+        '<a id="plain" href="/a">Bir</a> <a id="shadow" href="/b">İki</a> '
+        '<button id="filled">Üç</button> <input id="field"> '
+        '<span id="skipped">odaklanamaz</span>',
+        head='<link rel="stylesheet" href="/site.css">',
+    ),
+    "/site.css": ("text/css", FOCUS_STYLES),
+}
+
+
+async def test_the_tab_key_walks_the_focusable_elements_and_notes_the_indicator(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    page = await snap(browser, serve(FOCUS))
+
+    assert page.focus_checks is not None
+    assert [(check.selector, check.indicator) for check in page.focus_checks] == [
+        ("#plain", False),
+        ("#shadow", True),
+        ("#filled", True),
+        ("#field", False),
+    ]
+    # Nothing was added to the page for the walk: the console stayed quiet.
+    assert page.console_errors is None
+
+
+async def test_the_browser_default_outline_is_an_indicator(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    links = "".join(f'<a href="/{n}">Bağlantı {n}</a> ' for n in range(12))
+
+    page = await snap(browser, serve({"/": html(links)}))
+
+    assert page.focus_checks is not None
+    assert len(page.focus_checks) == 10  # the first ten, not all twelve
+    assert all(check.indicator for check in page.focus_checks)
+
+
+async def test_a_page_without_focusable_elements_is_walked_to_nothing(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    page = await snap(browser, serve({"/": html("<p>Yalnızca metin.</p>")}))
+
+    assert page.focus_checks == []
+
+
+async def test_the_keyboard_rule_fails_a_page_whose_stylesheet_removes_the_outline(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    removed = {
+        "/": html(
+            '<main><h1>Başlık</h1><a id="one" href="/a">Bir</a> '
+            '<a id="two" href="/b">İki</a></main>',
+            head='<link rel="stylesheet" href="/site.css">',
+        ),
+        "/site.css": ("text/css", b":focus { outline: none; }"),
+    }
+
+    result = await judged(browser, serve(removed), "A", "A5")
+
+    assert "odak göstergesi: sağlanmadı" in result.explanation
+    assert "2 öğenin 0 tanesinde var" in result.explanation
+    assert {"#one", "#two"} <= {finding.selector for finding in result.findings}

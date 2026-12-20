@@ -76,6 +76,14 @@ class ShownImage(Model):
     lazy: bool  # loading="lazy"
 
 
+class FocusCheck(Model):
+    """An element the Tab key reached, and whether it then looked different: its
+    outline, shadow, border or background changed."""
+
+    selector: str
+    indicator: bool
+
+
 class PageSnapshot(Model):
     """Everything collected for one page.
 
@@ -102,6 +110,9 @@ class PageSnapshot(Model):
     # The img elements that show a file from the network; CSS backgrounds are not
     # among them.
     images: list[ShownImage] | None = None
+    # The first elements the Tab key reached, in that order; empty when it reached
+    # none.
+    focus_checks: list[FocusCheck] | None = None
     notes: list[CollectionNote] = []
 
 

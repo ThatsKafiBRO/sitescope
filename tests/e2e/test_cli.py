@@ -64,6 +64,9 @@ def test_flawed_site_scorecard(fixture_sites: dict[str, str]) -> None:
     # The image rule judged the img elements as shown, not only the files' format.
     [images] = [e for e in audit.explanations if e.rule_id == "C4"]
     assert "en çok 2 katı" in images.explanation
+    # The keyboard rule read the focus walk the browser made as its last step.
+    [keyboard] = [e for e in audit.explanations if e.rule_id == "A5"]
+    assert "Odak göstergesi: Tab ile gezilen" in keyboard.explanation
     assert audit.plan.pages == [fixture_sites["flawed"] + "/"]
     assert {finding.rule_id for finding in audit.findings} == {
         "A1",

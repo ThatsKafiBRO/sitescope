@@ -193,7 +193,7 @@ Her kural ölçümünü üç yöntemden biriyle orana çevirir: doğru olanları
 | A2 Renk kontrastı | Metinlerin %100'ü yeterli | %70 ve altı |
 | A3 Formlar | Alanların %100'ü etiketli | %50 ve altı |
 | A4 Yapı | 4 madde: tek ana başlık, atlamayan sıra, ana bölge, belge dili | Hiçbiri |
-| A5 Klavye ve odak | 3 madde: sıra bozan öğe yok, odak göstergesi var, içeriğe atlama yolu var | Hiçbiri |
+| A5 Klavye ve odak | 3 madde: sıra bozan öğe yok, odak göstergesi var, içeriğe atlama yolu var. Odak göstergesi: Tab ile ilk 10 odaklanabilir öğe gezilir; gösterge outline, gölge, kenarlık ya da arka plan değişimidir; 10 öğenin en az 4'ünde (%40) varsa madde sağlanır. Gezinti toplamanın son adımıdır ve 2 saniyeyle sınırlıdır | Hiçbiri |
 | B1 Başlık ve açıklama | 3 madde: başlık 10–60 karakter, açıklama 50–160 karakter, başlıklar benzersiz | Hiçbiri |
 | B2 Taranabilirlik | 5 madde; beşincisi kırık iç bağlantı oranıdır ve %0'da tam sayılır | Hiçbiri; kırık bağlantı %10 ve üstü |
 | B3 Yapısal veri | 4 madde: paylaşım başlığı, açıklaması, görseli, yapısal veri | Hiçbiri |
