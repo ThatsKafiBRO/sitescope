@@ -243,6 +243,7 @@ def build_app(
         browser = chromium = PlaywrightBrowser(
             settings.page_timeout_seconds,
             allow_private_hosts=settings.allow_private_hosts,
+            max_html_bytes=_MAX_HTML_BYTES,
         )
         closing.append(chromium.close)
     if storage is None:
