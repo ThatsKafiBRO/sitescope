@@ -198,22 +198,15 @@ class PlaywrightBrowser:
 
     async def open_context(self, viewport: Viewport = "mobile") -> PlaywrightSession:
         """Open the isolated context of one audit; the browser starts on first use."""
-        async with self._starting:
-            if self._playwright is None or self._chromium is None:
-                try:
-                    await self._start()
-                except BaseException:
-                    # A browser left running without its guard would be used unguarded.
-                    await self.close()
-                    raise
-        assert self._playwright and self._chromium
+        chromium = await self._running()
+        assert self._playwright
         device = dict(self._playwright.devices[_DEVICES[viewport]])
         del device["default_browser_type"]
         device["user_agent"] += " SiteScope"
         # Nothing is granted, so permission requests are refused; downloads are cancelled.
         # Dialogs need no handler: Playwright dismisses them when nobody listens.
         # A service worker would outlive the page and make requests of its own.
-        context = await self._chromium.new_context(
+        context = await chromium.new_context(
             **device, accept_downloads=False, service_workers="block"
         )
         await context.add_init_script(_PERF_OBSERVERS)
@@ -234,6 +227,19 @@ class PlaywrightBrowser:
         # worker; that one still goes through the relay, so only to a checked address.
         await context.route_web_socket("**", refuse)
         return session
+
+    async def _running(self) -> Chromium:
+        """The one browser process, started on first use."""
+        async with self._starting:
+            if self._playwright is None or self._chromium is None:
+                try:
+                    await self._start()
+                except BaseException:
+                    # A browser left running without its guard would be used unguarded.
+                    await self.close()
+                    raise
+        assert self._chromium
+        return self._chromium
 
     async def _start(self) -> None:
         self._playwright = await async_playwright().start()
@@ -280,7 +286,27 @@ class PlaywrightBrowser:
         await session.context.close()
 
     async def render_pdf(self, html: str) -> bytes:
-        raise NotImplementedError("PDF rendering is not built yet")
+        """Print the HTML to an A4 PDF, backgrounds included.
+
+        The HTML is handed to a page of a context of its own: no address is opened.
+        TimeoutError when the page does not settle within the page time limit.
+        """
+        chromium = await self._running()
+        # The report may quote markup from audited pages, so nothing in it is fetched:
+        # the context is offline, and every request and socket is cancelled as well.
+        context = await chromium.new_context(
+            offline=True, accept_downloads=False, service_workers="block"
+        )
+        try:
+            await context.add_init_script(_NO_PEER_CONNECTIONS)
+            await context.route("**", lambda route: route.abort())
+            await context.route_web_socket("**", lambda socket: socket.close())
+            page = await context.new_page()
+            async with asyncio.timeout(self._timeout):
+                await page.set_content(html, wait_until="load", timeout=0)
+                return await page.pdf(format="A4", print_background=True)
+        finally:
+            await context.close()
 
     async def close(self) -> None:
         """Stop the browser process."""

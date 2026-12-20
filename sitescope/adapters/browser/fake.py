@@ -36,4 +36,5 @@ class FakeBrowser:
         return None
 
     async def render_pdf(self, html: str) -> bytes:
-        raise NotImplementedError("PDF rendering is not built yet")
+        """Not a real document: the PDF marker, then the HTML as it was given."""
+        return b"%PDF-fake\n" + html.encode()
