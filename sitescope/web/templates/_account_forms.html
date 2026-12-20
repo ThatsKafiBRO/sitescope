@@ -1,22 +1,23 @@
 {# Shared by the account pages: the form parts and the tag of the script that sends the forms. #}
 {% macro field(id, name, label, type, autocomplete, required=true) %}
-<div class="mt-4">
-  <label for="{{ id }}" class="block font-semibold">{{ label }}</label>
+<div class="mt-4 flex flex-col gap-2 first:mt-0">
+  <label for="{{ id }}" class="label">{{ label }}</label>
   <input id="{{ id }}" name="{{ name }}" type="{{ type }}" autocomplete="{{ autocomplete }}"{% if required %} required{% endif %}
-         class="mt-1 block w-full rounded border border-slate-400 px-3 py-2">
+         class="field">
 </div>
 {% endmacro %}
 
-{# The answer of the server is written here; the role has screen readers announce it. #}
+{# The answer of the server is written here; the role has screen readers announce it.
+   Empty it takes no room; the script marks it as an error or a success box. #}
 {% macro answer() %}
-<p data-status role="alert" class="mt-4 font-semibold"></p>
+<p data-status role="alert" class="answer"></p>
 {% endmacro %}
 
-{% macro submit(text) %}
-<button type="submit" class="mt-6 rounded border border-slate-400 bg-slate-100 px-4 py-2 font-semibold">{{ text }}</button>
+{% macro submit(text, kind="btn-primary") %}
+<button type="submit" class="btn {{ kind }} mt-6 w-full">{{ text }}</button>
 {% endmacro %}
 
 {% macro script() %}
-<noscript><p class="mt-4 font-semibold">Bu sayfadaki formlar JavaScript ister.</p></noscript>
+<noscript><p class="notice notice-warn mt-4 font-semibold">⚠ Bu sayfadaki formlar JavaScript ister.</p></noscript>
 <script src="/static/account.js"></script>
 {% endmacro %}

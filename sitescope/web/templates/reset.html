@@ -1,23 +1,24 @@
 {% extends "base.html" %}
 {% from "_account_forms.html" import field, answer, submit, script %}
 {% block title %}Şifre sıfırlama – SiteScope{% endblock %}
+{% block width %}max-w-[480px]{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-bold">Şifre sıfırlama</h1>
+<h1 class="text-3xl leading-tight font-bold">Şifre sıfırlama</h1>
 
 {# Without a token the page asks for the mail; opened from the mail it asks for the new password. #}
-<form data-api="/auth/reset" data-without-token class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
-  <p>Adresinizi yazın; size şifre sıfırlama bağlantısı içeren bir e-posta gönderilir.</p>
+<form data-api="/auth/reset" data-without-token class="card mt-6 p-7">
+  <p class="text-[15px] text-slate-700">Adresinizi yazın; size şifre sıfırlama bağlantısı içeren bir e-posta gönderilir.</p>
   {{ field("eposta", "email", "E-posta adresi", "email", "email") }}
   {{ submit("Sıfırlama e-postası gönder") }}
   {{ answer() }}
 </form>
 
-<form data-api="/auth/reset/confirm" data-token data-with-token hidden class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
+<form data-api="/auth/reset/confirm" data-token data-with-token hidden class="card mt-6 p-7">
   {{ field("sifre", "password", "Yeni şifre", "password", "new-password") }}
   {{ submit("Şifreyi değiştir") }}
   {{ answer() }}
 </form>
 
-<p class="mt-6"><a class="underline" href="/login">Giriş yap</a></p>
+<p class="mt-6"><a class="link inline-flex min-h-11 items-center" href="/login">Giriş yap</a></p>
 {{ script() }}
 {% endblock %}

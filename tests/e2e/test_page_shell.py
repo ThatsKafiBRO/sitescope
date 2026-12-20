@@ -4,7 +4,10 @@ no style attribute, no script written into the page, nothing from another addres
 import asyncio
 import threading
 from pathlib import Path
+from typing import Any
 
+import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
@@ -16,9 +19,13 @@ from sitescope.core.models import PageSnapshot
 from sitescope.core.rules import registry
 from sitescope.main import build_app
 from sitescope.ports.browser import BrowserSession
+from sitescope.ports.storage import User
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 REQUEST = {"url": "http://flawed.test", "categories": ["A", "B", "D"]}
+MEMBER = User(
+    id="u1", email="ada@example.test", display_name="Ada", email_verified=False
+)
 
 
 class _Held(FakeBrowser):
@@ -37,13 +44,24 @@ class _Held(FakeBrowser):
         return await super().snapshot(session, url)
 
 
-def _client(browser: FakeBrowser | None = None) -> TestClient:
+def _client(
+    browser: FakeBrowser | None = None, user: User | None = None
+) -> TestClient:
+    storage = MemoryStorage()
     app = build_app(
         Settings(_env_file=None, allow_private_hosts=True),
         browser=browser or FakeBrowser(FIXTURES / "snapshots"),
         http=FakeHttp({}),
-        storage=MemoryStorage(),
+        storage=storage,
     )
+    if user is not None:
+        asyncio.run(storage.save_user(user))
+
+        @app.middleware("http")
+        async def signed_in(request: Request, call_next: Any) -> Any:
+            request.state.user = user
+            return await call_next(request)
+
     return TestClient(app, follow_redirects=False)
 
 
@@ -151,3 +169,25 @@ def test_progress_page_follows_the_content_policy() -> None:
     assert panel.css_first('[data-status][role="status"]') is not None
     assert panel.css_first(f'[data-result] a[href="/a/{audit_id}"]') is not None
     assert tree.css_first("template#satir") is not None
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/login", "/register", "/auth/reset", "/auth/verify", "/account", "/privacy"],
+)
+def test_account_pages_follow_the_content_policy(path: str) -> None:
+    with _client(user=MEMBER) as client:
+        tree = _clean(client, path)
+
+    # The signed-in header: the account, not the sign-in links.
+    assert tree.css_first('header a[href="/account"]') is not None
+    assert tree.css_first('header a[href="/login"]') is None
+    for form in tree.css("form[data-api]"):
+        # The place of the server's answer takes no room until the script fills it.
+        answer = form.css_first('[data-status][role="alert"]')
+        assert answer is not None and not answer.text().strip()
+    if path == "/account":
+        danger = tree.css_first('section[aria-labelledby="sil-baslik"]')
+        assert danger is not None
+        assert danger.css_first('form[data-method="DELETE"] button') is not None
+        assert tree.css_first('form[data-api="/auth/verify/send"]') is not None

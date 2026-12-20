@@ -235,3 +235,27 @@
     @apply bg-slate-200 text-slate-700;
   }
 }
+
+/* The answer of the server under an account form: no room while empty, then a box
+   the script marks as an error or a success. The text itself starts with "Hata:". */
+@layer components {
+  .answer {
+    @apply mt-4 rounded-lg border px-4 py-3 text-[15px] font-semibold;
+  }
+
+  .answer:empty {
+    display: none;
+  }
+
+  .answer[data-state="error"] {
+    @apply border-red-700 bg-red-100 text-red-900;
+  }
+
+  .answer[data-state="ok"] {
+    @apply border-blue-700 bg-blue-50 text-blue-900;
+  }
+
+  .answer[data-state="ok"]::before {
+    content: "✓ ";
+  }
+}

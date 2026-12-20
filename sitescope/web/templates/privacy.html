@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Gizlilik – SiteScope{% endblock %}
+{% block width %}max-w-[720px]{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-bold">Gizlilik</h1>
-<p class="mt-2 text-slate-700">SiteScope'un hangi veriyi sakladığı ve hangisini saklamadığı.</p>
+<h1 class="text-3xl leading-tight font-bold">Gizlilik</h1>
+<p class="mt-1.5 text-[15px] text-slate-600">SiteScope'un hangi veriyi sakladığı ve hangisini saklamadığı.</p>
 
-<h2 class="mt-8 text-xl font-semibold">Hesabınız için saklananlar</h2>
-<ul class="mt-2">
+<h2 class="mt-8 text-xl font-bold">Hesabınız için saklananlar</h2>
+<ul class="mt-2 list-disc pl-5 leading-relaxed">
   {% for item in stored_data %}
   <li class="mt-1">{{ item }}</li>
   {% endfor %}
 </ul>
-<p class="mt-2">Giriş yapmadan başlatılan denetimlerin sonuçları da saklanır; bir hesaba bağlanmaz ve yalnızca tahmin edilemeyen bağlantısıyla açılır.</p>
+<p class="mt-2 leading-relaxed">Giriş yapmadan başlatılan denetimlerin sonuçları da saklanır; bir hesaba bağlanmaz ve yalnızca tahmin edilemeyen bağlantısıyla açılır.</p>
 
-<h2 class="mt-8 text-xl font-semibold">Saklanmayanlar</h2>
-<ul class="mt-2">
+<h2 class="mt-8 text-xl font-bold">Saklanmayanlar</h2>
+<ul class="mt-2 list-disc pl-5 leading-relaxed">
   <li class="mt-1"><strong>Sayfa metni saklanmaz.</strong> Denetlenen sayfalar başkalarına ait içerik ve kişisel veri taşıyabilir; bu içerik sunucuda birikmesin diye yalnızca puanlar, bulgular ve bulguyu gösteren kısa kod parçaları tutulur. Rapor için bunlar yeterlidir.</li>
   <li class="mt-1"><strong>Şifrenizin kendisi saklanmaz.</strong> Yalnızca Argon2 özeti tutulur; özetten şifre geri elde edilemez.</li>
   <li class="mt-1"><strong>GitHub ya da Google belirteci saklanmaz.</strong> Bu hesaplarla girişte yalnızca kimliğiniz ve e-posta adresiniz istenir; sağlayıcının verdiği belirteç bilgiler okununca bırakılır.</li>
@@ -21,12 +22,12 @@
   <li class="mt-1"><strong>Doğrulama ve şifre sıfırlama bağlantılarındaki belirteçler saklanmaz.</strong> Yalnızca özetleri tutulur; belirteçler tek kullanımlık ve sürelidir.</li>
 </ul>
 
-<h2 class="mt-8 text-xl font-semibold">Çerezler</h2>
-<p class="mt-2">Yalnızca oturum çerezi kullanılır; içinde oturumun rastgele kimliği vardır ve sayfadaki betikler onu okuyamaz. GitHub ya da Google ile giriş sürerken kısa ömürlü bir doğrulama çerezi daha kullanılır. İzleme ya da reklam çerezi yoktur.</p>
+<h2 class="mt-8 text-xl font-bold">Çerezler</h2>
+<p class="mt-2 leading-relaxed">Yalnızca oturum çerezi kullanılır; içinde oturumun rastgele kimliği vardır ve sayfadaki betikler onu okuyamaz. GitHub ya da Google ile giriş sürerken kısa ömürlü bir doğrulama çerezi daha kullanılır. İzleme ya da reklam çerezi yoktur.</p>
 
-<h2 class="mt-8 text-xl font-semibold">Yapay zekâ incelemesi</h2>
-<p class="mt-2">Yapay zekâ incelemesi açık olan denetimlerde sayfanın görünür metni, incelenmesi için model sağlayıcısına (Gemini ya da Claude) gönderilir. SiteScope bu metni saklamaz.</p>
+<h2 class="mt-8 text-xl font-bold">Yapay zekâ incelemesi</h2>
+<p class="mt-2 leading-relaxed">Yapay zekâ incelemesi açık olan denetimlerde sayfanın görünür metni, incelenmesi için model sağlayıcısına (Gemini ya da Claude) gönderilir. SiteScope bu metni saklamaz.</p>
 
-<h2 class="mt-8 text-xl font-semibold">Verilerinizi silmek</h2>
-<p class="mt-2">Hesap sayfasındaki “Hesabı sil” bölümü e-posta adresinizi, görünen adınızı, şifre özetinizi, oturumunuzu ve denetim sonuçlarınızı siler. Kota sayımı için tutulan site adları, kişisel bilgisi kalmayan boş bir kayıt altında kalır.</p>
+<h2 class="mt-8 text-xl font-bold">Verilerinizi silmek</h2>
+<p class="mt-2 leading-relaxed">Hesap sayfasındaki “Hesabı sil” bölümü e-posta adresinizi, görünen adınızı, şifre özetinizi, oturumunuzu ve denetim sonuçlarınızı siler. Kota sayımı için tutulan site adları, kişisel bilgisi kalmayan boş bir kayıt altında kalır.</p>
 {% endblock %}
