@@ -193,12 +193,32 @@ async def audit_site(
         start = None
         if crawl.robots_allows(robots_txt, site.start_url):
             start = await _open(browser, session, site.start_url, needs, start=True)
-        # shortcut: links are followed from the start page only, because a deeper level
-        # means opening pages before the plan exists; upgrade if menus prove too shallow.
+        html = {start.url: start.html} if start else {}
+        # The second level is read from the first level's pages. They are opened here
+        # only when the limit leaves room for more, and reused below: one visit each.
+        early: dict[str, PageSnapshot | None] = {}
+        if start and not previous:
+            menu, _ = crawl.build_plan(
+                site.start_url,
+                robots_txt=robots_txt,
+                pages_html=html,
+                sitemap_urls=[],
+                max_pages=max_pages,
+            )
+            for url in menu.pages if len(menu.pages) < max_pages else []:
+                if url == site.start_url or _out_of_time(
+                    time_limit_seconds, clock() - started
+                ):
+                    continue
+                early[url] = opened = await _open(
+                    browser, session, url, needs, start=False
+                )
+                if opened:
+                    html[url] = opened.html
         plan, note = crawl.build_plan(
             site.start_url,
             robots_txt=robots_txt,
-            pages_html={start.url: start.html} if start else {},
+            pages_html=html,
             sitemap_urls=sitemap_urls or [],
             max_pages=max_pages,
             previous=previous,
@@ -225,10 +245,9 @@ async def audit_site(
             skipped = _PAGE_SKIPPED
             if start and url == site.start_url:
                 page: PageSnapshot | None = start
-            elif (
-                time_limit_seconds is not None
-                and clock() - started >= time_limit_seconds
-            ):
+            elif url in early:
+                page = early[url]
+            elif _out_of_time(time_limit_seconds, clock() - started):
                 page, skipped = None, _OUT_OF_TIME
             else:
                 page = await _open(browser, session, url, needs, start=False)
@@ -272,6 +291,10 @@ async def audit_site(
             await _evaluate(rule, snapshot, None, params) for rule in site_rules
         ],
     )
+
+
+def _out_of_time(limit: float | None, elapsed: float) -> bool:
+    return limit is not None and elapsed >= limit
 
 
 async def _read_sitemaps(
