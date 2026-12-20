@@ -1,18 +1,34 @@
-"""JSON endpoints: start an audit, read its status and result, one page, delete, health.
+"""JSON endpoints: start an audit, read its status and result, one page, delete,
+a site's history, delete the account, health.
 
-Who may read or delete an audit is not checked yet; the unguessable id is the only key.
+A result is open to whoever has its unguessable id. Deleting an audit and reading
+a site's history are for the account that started the audits; everyone else gets
+the 404 of an audit that does not exist, so the answer tells nothing.
 """
 
 from typing import Literal, Protocol
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 
 from sitescope.core.models import AuditRequest, AuditResult, Finding, Model
 from sitescope.core.urlguard import normalize
-from sitescope.ports.storage import Storage
+from sitescope.ports.storage import Storage, User
+from sitescope.web.auth import SESSION_COOKIE, current_user
 from sitescope.web.events import AuditEvents
 
 _ACTIVE = ("queued", "running")
+_NOT_FINISHED = "Denetim henüz bitmedi."
+_SIGN_IN = "Önce giriş yapın."
+
+# What is kept for an account; the privacy page lists these.
+STORED_DATA = (
+    "e-posta adresi",
+    "görünen ad",
+    "şifre özeti",
+    "oturumlar",
+    "denetlenen site adları",
+    "denetim sonuçları: puanlar, bulgular ve kısa kod parçaları",
+)
 
 
 class AuditStatus(Model):
@@ -33,6 +49,12 @@ class PageView(Model):
     findings: list[Finding]
 
 
+class HistoryEntry(Model):
+    id: str
+    score: float
+    max_score: float
+
+
 class Audits(Protocol):
     """What the endpoints need from the audit line; wired in the composition root."""
 
@@ -49,6 +71,23 @@ def add_api(
     app: FastAPI, audits: Audits, storage: Storage, events: AuditEvents
 ) -> None:
     """Add the JSON endpoints to the application."""
+    # Audit id -> the account that started it; None for a visitor.
+    # shortcut: lives in this process, because the storage port cannot be asked
+    # for an audit's owner; after a restart older audits are in nobody's history
+    # and nobody can delete them. Move to the storage once the port can list an
+    # account's audits.
+    owners: dict[str, str | None] = {}
+    # Accounts being deleted: a request that was already let in starts no audit.
+    closed: set[str] = set()
+
+    def active(audit_id: str) -> bool:
+        status = audits.status(audit_id)
+        return status is not None and status.status in _ACTIVE
+
+    async def remove(audit_id: str) -> None:
+        await storage.delete_audit(audit_id)
+        events.forget(audit_id)
+        owners.pop(audit_id, None)
 
     async def view(audit_id: str) -> AuditView:
         result = await storage.get_audit(audit_id)
@@ -65,12 +104,17 @@ def add_api(
         return {"status": "ok"}
 
     @app.post("/api/audits", status_code=202)
-    async def start_audit(request: AuditRequest) -> AuditView:
+    async def start_audit(request: AuditRequest, http: Request) -> AuditView:
         try:
             normalize(request.url)
         except ValueError as error:
             raise HTTPException(status_code=422, detail="Adres geçersiz.") from error
-        return await view(await audits.start(request))
+        user = current_user(http)
+        if user is not None and user.id in closed:
+            raise HTTPException(status_code=401, detail=_SIGN_IN)
+        audit_id = await audits.start(request)
+        owners[audit_id] = user.id if user else None
+        return await view(audit_id)
 
     @app.get("/api/audits/{audit_id}")
     async def get_audit(audit_id: str) -> AuditView:
@@ -95,10 +139,72 @@ def add_api(
         )
 
     @app.delete("/api/audits/{audit_id}", status_code=204)
-    async def delete_audit(audit_id: str) -> Response:
+    async def delete_audit(audit_id: str, request: Request) -> Response:
+        user = current_user(request)
+        # A visitor's audit has no owner: its id is the only key, as for reading.
+        owner = owners.get(audit_id, "")  # "": started before this process, no one's
+        if owner is not None and (user is None or user.id != owner):
+            # Not 403: that would confirm the audit exists.
+            raise HTTPException(status_code=404)
         if (await view(audit_id)).status in _ACTIVE:
             # The line has no way to stop an audit; it can be deleted once it ends.
-            raise HTTPException(status_code=409, detail="Denetim henüz bitmedi.")
-        await storage.delete_audit(audit_id)
-        events.forget(audit_id)
+            raise HTTPException(status_code=409, detail=_NOT_FINISHED)
+        await remove(audit_id)
         return Response(status_code=204)
+
+    @app.get("/api/sites/{host}/history")
+    async def site_history(host: str, request: Request) -> list[HistoryEntry]:
+        """The caller's finished audits of the site, oldest first."""
+        user = current_user(request)
+        try:
+            site = normalize(f"https://{host}/").host
+        except ValueError:
+            raise HTTPException(status_code=404) from None
+        entries = []
+        for audit_id, owner in list(owners.items()):
+            if user is None or owner != user.id:
+                continue
+            result = await storage.get_audit(audit_id)
+            if result is not None and result.site.host == site:
+                card = result.scorecard
+                entries.append(
+                    HistoryEntry(
+                        id=audit_id, score=card.score, max_score=card.max_score
+                    )
+                )
+        if not entries:  # also when others audited the site: that is not told
+            raise HTTPException(status_code=404)
+        return entries
+
+    @app.delete("/api/account", status_code=204)
+    async def delete_account(request: Request) -> Response:
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail=_SIGN_IN)
+        mine = [audit_id for audit_id, owner in owners.items() if owner == user.id]
+        if any(active(audit_id) for audit_id in mine):
+            # A running audit would be stored after its account is gone.
+            raise HTTPException(status_code=409, detail=_NOT_FINISHED)
+        closed.add(user.id)  # before the first await
+        for audit_id in mine:
+            await remove(audit_id)
+        # shortcut: the storage port cannot delete a user, so the row stays with
+        # nothing personal in it, and the site names counted for the quota stay
+        # under its id; delete both once the port can. The changed hash ends
+        # every session of the account and matches no password.
+        await storage.save_user(
+            User(
+                id=user.id,
+                email=f"deleted-{user.id}@sitescope.invalid",
+                display_name="",
+                password_hash="deleted",
+            )
+        )
+        session_id = request.cookies.get(SESSION_COOKIE)
+        if session_id:
+            await storage.delete_session(session_id)
+        response = Response(status_code=204)
+        response.delete_cookie(
+            SESSION_COOKIE, httponly=True, secure=True, samesite="lax"
+        )
+        return response
