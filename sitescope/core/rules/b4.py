@@ -3,6 +3,9 @@
 Only the viewport tag is in the page snapshot today. Horizontal overflow and tap
 target sizes are not collected, so those two items are unmeasured and leave the
 count instead of being guessed from the HTML.
+
+In a desktop audit those two items do not apply at all: only the viewport tag is
+scored. The audit's viewport reaches the rule as the ``viewport`` parameter.
 """
 
 import re
@@ -51,11 +54,21 @@ class B4:
                 )
             ]
         )
+        tag = ("görünüm alanı etiketi", 0.0 if viewport else 1.0, viewport)
+        if ctx.params.get("viewport") == "desktop":
+            result = measured_items_result(self.id, page.url, [tag])
+            return result.model_copy(
+                update={
+                    "explanation": result.explanation
+                    + " Masaüstü görünümünde yatay taşma: uygulanamaz, "
+                    "dokunma hedefleri: uygulanamaz."
+                }
+            )
         return measured_items_result(
             self.id,
             page.url,
             [
-                ("görünüm alanı etiketi", 0.0 if viewport else 1.0, viewport),
+                tag,
                 # shortcut: the snapshot has no overflow or target size data, so these
                 # are unmeasured; score them (tap targets between the profile's
                 # tap_targets thresholds) once the browser collects them.
