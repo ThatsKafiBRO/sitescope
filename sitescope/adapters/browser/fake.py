@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from sitescope.adapters.browser.challenge import NOT_ALLOWED, is_bot_challenge
 from sitescope.core.models import PageSnapshot
 from sitescope.ports.browser import BrowserSession
 
@@ -19,10 +20,16 @@ class FakeBrowser:
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
-        """The recorded snapshot of the address; ConnectionError when there is none."""
+        """The recorded snapshot of the address; ConnectionError when there is none.
+
+        PermissionError when the recorded page is a bot protection page, as in a browser.
+        """
         if url not in self._pages:
             raise ConnectionError(f"no recorded snapshot for {url}")
-        return self._pages[url]
+        page = self._pages[url]
+        if is_bot_challenge(page.status, page.headers, page.html):
+            raise PermissionError(NOT_ALLOWED)
+        return page
 
     async def close_context(self, session: BrowserSession) -> None:
         return None

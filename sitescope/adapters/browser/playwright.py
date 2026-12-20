@@ -22,6 +22,12 @@ from playwright.async_api import (
 from playwright.async_api import Error as PlaywrightError
 from pydantic import ValidationError
 
+from sitescope.adapters.browser.challenge import NOT_ALLOWED, is_bot_challenge
+from sitescope.adapters.browser.consent import (
+    DISMISS_ARGS,
+    DISMISS_CONSENT,
+    NOT_DISMISSED,
+)
 from sitescope.adapters.http.client import Resolver, resolve_host
 from sitescope.core.models import AxeViolation, PageSnapshot, PerfMetrics, Viewport
 from sitescope.core.urlguard import Reason, check_address, normalize
@@ -192,7 +198,8 @@ class PlaywrightBrowser:
         """Open the page in a tab of its own and collect it.
 
         ValueError when the address guard refuses the address, ConnectionError when no
-        document came. A page still loading at the time limit is collected as it is and
+        document came, PermissionError when the site answers with a bot protection page
+        (its message is the explanation to show). A page still loading at the time limit is collected as it is and
         its address is added to ``session.partial_urls``.
         """
         assert isinstance(session, PlaywrightSession)
@@ -324,11 +331,14 @@ class PlaywrightBrowser:
         await devtools.send("Network.enable")
         await devtools.send("Network.setCacheDisabled", {"cacheDisabled": True})
         response = None
+        consent = "none"
         try:
             # One limit for the whole visit; Playwright's own per-call limits are off.
             async with asyncio.timeout(self._timeout):
                 response = await page.goto(target, wait_until="commit", timeout=0)
                 await page.wait_for_load_state("load", timeout=0)
+                # Before scrolling, so the dialog does not cover what loads on scroll.
+                consent = await page.evaluate(DISMISS_CONSENT, DISMISS_ARGS)
                 await page.evaluate(_SCROLL_TO_END, _SCROLL_PAUSE_MS)
                 await page.wait_for_load_state("networkidle", timeout=0)
         except (TimeoutError, PlaywrightError) as error:
@@ -349,6 +359,9 @@ class PlaywrightBrowser:
                 measured = await page.evaluate("window.__sitescopePerf")
         except (TimeoutError, PlaywrightError) as error:
             raise ConnectionError(f"the document of {url} cannot be read") from error
+        if is_bot_challenge(response.status, headers, html):
+            logger.warning("bot protection page, not collected: url=%s", url)
+            raise PermissionError(NOT_ALLOWED)
 
         chain: list[str] = []
         earlier = response.request.redirected_from
@@ -383,8 +396,11 @@ class PlaywrightBrowser:
             # The snapshot has no field of its own for these; Chromium reports a
             # cancelled request on the console too, so they are kept with its errors.
             console_errors=[
-                f"blocked request: {address}"
-                for address in dict.fromkeys(session.blocked)
+                *(
+                    f"blocked request: {address}"
+                    for address in dict.fromkeys(session.blocked)
+                ),
+                *([NOT_DISMISSED] if consent == "stuck" else []),
             ]
             or None,
         )
