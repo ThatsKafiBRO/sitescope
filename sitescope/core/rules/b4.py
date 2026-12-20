@@ -1,23 +1,84 @@
 """B4: mobile friendliness as three items: viewport tag, overflow, tap targets.
 
-Only the viewport tag is in the page snapshot today. Horizontal overflow and tap
-target sizes are not collected, so those two items are unmeasured and leave the
-count instead of being guessed from the HTML.
+The page overflows when it is wider than the screen. A tap target is a visible
+link, button or form field; it is large enough at the profile's size on both
+sides, and the item scales with the share of such targets between the profile's
+two thresholds. A snapshot without the two measurements leaves those items
+unmeasured, and they leave the count instead of being guessed from the HTML.
 
 In a desktop audit those two items do not apply at all: only the viewport tag is
 scored. The audit's viewport reaches the rule as the ``viewport`` parameter.
 """
 
 import re
+from collections.abc import Mapping
 
+from pydantic import JsonValue
 from selectolax.lexbor import LexborHTMLParser
 
-from sitescope.core.models import Category, Finding, RuleResult
-from sitescope.core.rules.b2 import measured_items_result
+from sitescope.core.models import Category, Finding, PageSnapshot, RuleResult
+from sitescope.core.rules.b2 import Item, _number, measured_items_result
 from sitescope.core.rules.base import Need, RuleContext, Scope
 from sitescope.core.rules.registry import register
 
 _DEVICE_WIDTH = re.compile(r"width\s*=\s*device-width", re.IGNORECASE)
+
+
+def _overflow(rule_id: str, page: PageSnapshot) -> tuple[Item, dict[str, float]]:
+    if page.overflow_px is None:
+        return ("yatay taşma", None, []), {}
+    label = f"yatay taşma ({page.overflow_px:.0f} piksel)"
+    measured = {"overflow_px": page.overflow_px}
+    if page.overflow_px <= 0:
+        return (label, 1.0, []), measured
+    finding = Finding(
+        rule_id=rule_id,
+        severity="serious",
+        page_url=page.url,
+        message=(
+            f"Sayfa görünüm alanından {page.overflow_px:.0f} piksel geniş; "
+            "yatay kaydırma gerekiyor."
+        ),
+        selector="html",
+    )
+    return (label, 0.0, [finding]), measured
+
+
+def _targets(
+    rule_id: str, page: PageSnapshot, params: Mapping[str, JsonValue]
+) -> tuple[Item, dict[str, float]]:
+    targets = page.tap_targets
+    if targets is None:
+        return ("dokunma hedefleri", None, []), {}
+    side = _number(params, "tap_target_min_px")
+    full = _number(params, "tap_targets_full_ratio")
+    zero = _number(params, "tap_targets_zero_ratio")
+    small = [t for t in targets if t.width < side or t.height < side]
+    share = (len(targets) - len(small)) / len(targets) if targets else 1.0
+    value = min(1.0, max(0.0, (share - zero) / (full - zero)))
+    findings = [
+        Finding(
+            rule_id=rule_id,
+            severity="moderate",
+            page_url=page.url,
+            message=(
+                f"Dokunma hedefi {target.width:.0f}×{target.height:.0f} piksel; "
+                f"en az {side:g}×{side:g} olmalı."
+            ),
+            selector=target.selector,
+        )
+        for target in small
+    ]
+    label = (
+        f"dokunma hedefleri ({len(targets)} hedefin {len(small)} tanesi "
+        f"{side:g}×{side:g} pikselden küçük; yeterli olanlar %{share * 100:.0f}, "
+        f"%{full * 100:.0f} tam puan, %{zero * 100:.0f} ve altı sıfır)"
+    )
+    return (label, value, findings), {
+        "tap_targets": len(targets),
+        "small_tap_targets": len(small),
+        "tap_targets_share": share,
+    }
 
 
 @register
@@ -64,15 +125,11 @@ class B4:
                     "dokunma hedefleri: uygulanamaz."
                 }
             )
+        overflow, overflow_measured = _overflow(self.id, page)
+        targets, targets_measured = _targets(self.id, page, ctx.params)
         return measured_items_result(
             self.id,
             page.url,
-            [
-                tag,
-                # shortcut: the snapshot has no overflow or target size data, so these
-                # are unmeasured; score them (tap targets between the profile's
-                # tap_targets thresholds) once the browser collects them.
-                ("yatay taşma", None, []),
-                ("dokunma hedefleri", None, []),
-            ],
+            [tag, overflow, targets],
+            {**overflow_measured, **targets_measured},
         )

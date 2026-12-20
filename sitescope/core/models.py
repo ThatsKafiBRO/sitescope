@@ -58,6 +58,14 @@ class Cookie(Model):
     same_site: str | None = None
 
 
+class TapTarget(Model):
+    """A link, button or form field as the page shows it, in CSS pixels."""
+
+    selector: str
+    width: float
+    height: float
+
+
 class PageSnapshot(Model):
     """Everything collected for one page.
 
@@ -77,6 +85,10 @@ class PageSnapshot(Model):
     resources: list[Resource] | None = None
     cookies: list[Cookie] | None = None
     console_errors: list[str] | None = None
+    # How far the page is wider than the screen, in CSS pixels; 0 when it fits.
+    overflow_px: float | None = None
+    # The visible links, buttons and form fields; links inside a text are left out.
+    tap_targets: list[TapTarget] | None = None
     notes: list[CollectionNote] = []
 
 

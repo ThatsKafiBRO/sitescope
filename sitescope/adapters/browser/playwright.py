@@ -38,6 +38,7 @@ from sitescope.core.models import (
     PageSnapshot,
     PerfMetrics,
     Resource,
+    TapTarget,
     Viewport,
 )
 from sitescope.core.urlguard import Reason, check_address, normalize
@@ -105,6 +106,73 @@ async (pauseMs) => {
   }
 }
 """
+
+# A selector that finds the element again: from its nearest ancestor with an id, or
+# from the root, one step per level.
+_SELECTOR_OF = """
+const selectorOf = (element) => {
+  const steps = [];
+  for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+    if (node.id) {
+      steps.unshift("#" + CSS.escape(node.id));
+      break;
+    }
+    const twins = [...(node.parentElement?.children ?? [])].filter(
+      (other) => other.localName === node.localName
+    );
+    const nth = twins.length > 1 ? `:nth-of-type(${twins.indexOf(node) + 1})` : "";
+    steps.unshift(node.localName + nth);
+  }
+  return steps.join(" > ");
+};
+"""
+
+# How far the page is wider than the screen, and the size of what a finger has to hit:
+# links, buttons and form fields. Left out: what is not shown (also when clipped to a
+# pixel, as text for screen readers is) and a link inside a sentence, whose size the
+# line of text decides.
+_LAYOUT = (
+    """
+(limit) => {
+"""
+    + _SELECTOR_OF
+    + """
+  const inText = (element) =>
+    element.localName === "a" &&
+    getComputedStyle(element).display === "inline" &&
+    [...element.parentNode.childNodes].some(
+      (node) => node.nodeType === 3 && node.textContent.trim()
+    );
+  const targets = [];
+  for (const element of document.querySelectorAll(
+    "a[href], button, input, select, textarea"
+  )) {
+    if (targets.length >= limit) break;
+    const box = element.getBoundingClientRect();
+    const shown =
+      box.width > 1 &&
+      box.height > 1 &&
+      element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    if (shown && !inText(element)) {
+      targets.push({
+        selector: selectorOf(element),
+        width: box.width,
+        height: box.height,
+      });
+    }
+  }
+  // Not innerWidth: on a phone that grows with a page that is too wide.
+  const root = document.documentElement;
+  return {
+    overflow_px: Math.max(0, root.scrollWidth - root.clientWidth),
+    tap_targets: targets,
+  };
+}
+"""
+)
+# shortcut: a page with more targets is judged by its first ones; raise the limit if
+# real pages reach it.
+_TARGET_LIMIT = 500
 
 # The pinned axe-core build; its version, source and digest are in vendor/README.md.
 _AXE_SOURCE = (Path(__file__).parent / "vendor" / "axe.min.js").read_text(
@@ -500,6 +568,28 @@ class PlaywrightBrowser:
             perf = PerfMetrics.model_validate(measured)
         except ValidationError:  # the page replaced the measurements with its own value
             perf = None
+        # None for both when the page does not answer: the rule then leaves them out.
+        overflow_px: float | None = None
+        tap_targets: list[TapTarget] | None = None
+        try:
+            async with asyncio.timeout(self._timeout):
+                layout = await page.evaluate(_LAYOUT, _TARGET_LIMIT)
+            tap_targets = [
+                TapTarget.model_validate(target) for target in layout["tap_targets"]
+            ]
+            overflow_px = float(layout["overflow_px"])
+        except (
+            TimeoutError,
+            PlaywrightError,
+            ValidationError,
+            LookupError,
+            TypeError,
+            ValueError,
+        ) as error:  # the last four: the page changed what the script reads with
+            tap_targets = None
+            logger.warning(
+                "layout not measured: url=%s error=%s", url, type(error).__name__
+            )
         # After the document is read, so nothing axe does can show up in the HTML.
         violations: list[AxeViolation] | None = None
         try:
@@ -562,5 +652,7 @@ class PlaywrightBrowser:
                 *console[:_CONSOLE_LIMIT],
             ]
             or None,
+            overflow_px=overflow_px,
+            tap_targets=tap_targets,
             notes=notes,
         )

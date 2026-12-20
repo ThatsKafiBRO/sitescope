@@ -132,8 +132,25 @@ CASES: dict[tuple[str, Scope], Case] = {
         ["4 maddeden 1 tanesi sağlandı", "paylaşım görseli: sağlanmadı"],
     ),
     ("B4", "page"): Case(
-        [_page("<head></head>")],
-        ["3 maddeden 1 tanesi ölçüldü", "görünüm alanı etiketi: sağlanmadı"],
+        [
+            _page(
+                "<head></head>",
+                overflow_px=0,
+                tap_targets=[
+                    {"selector": f"#t{n}", "width": side, "height": 30}
+                    for n, side in enumerate((20, 30, 30, 30))
+                ],
+            )
+        ],
+        [
+            "3 maddeden 3 tanesi ölçüldü",
+            "görünüm alanı etiketi: sağlanmadı",
+            "yatay taşma (0 piksel)",
+            "4 hedefin 1 tanesi 24×24 pikselden küçük",
+            "%75",
+            "%70 ve altı sıfır",
+        ],
+        thresholds={"tap_targets_zero_ratio": 0.5, "tap_target_min_px": 10},
     ),
     ("C1", "page"): Case(
         [_page()],
@@ -328,8 +345,7 @@ def test_every_numeric_profile_threshold_is_exercised() -> None:
         for name in case.thresholds
     }
     # Not exercised here: the other end of a scale one case already moves, B1's
-    # remaining length limits, and the tap target limits, which wait for
-    # collected data.
+    # remaining length limits.
     waived = {
         ("A2", "full_ratio"),
         ("A3", "full_ratio"),
@@ -343,7 +359,6 @@ def test_every_numeric_profile_threshold_is_exercised() -> None:
         ("B1", "description_max"),
         ("B2", "broken_links_full_ratio"),
         ("B4", "tap_targets_full_ratio"),
-        ("B4", "tap_targets_zero_ratio"),
         ("D4", "violations_full"),
         ("D5", "headers_full"),
     }

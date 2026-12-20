@@ -58,6 +58,9 @@ def test_flawed_site_scorecard(fixture_sites: dict[str, str]) -> None:
         "E5": 2.0,  # the 404 page is probed on this path
     }
     assert (card.score, card.max_score) == (pytest.approx(41 + 4 * 17 / 27), 64.0)
+    # The mobile rule read the overflow and the tap targets the browser measured.
+    [mobile] = [e for e in audit.explanations if e.rule_id == "B4"]
+    assert "3 maddeden 3 tanesi ölçüldü" in mobile.explanation
     assert audit.plan.pages == [fixture_sites["flawed"] + "/"]
     assert {finding.rule_id for finding in audit.findings} == {
         "A1",

@@ -1,0 +1,140 @@
+"""What PlaywrightBrowser measures on the rendered page, in a real Chromium, and the
+rules that read it through the audit line."""
+
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from sitescope.adapters.browser.playwright import PlaywrightBrowser
+from sitescope.adapters.http.fake import FakeHttp
+from sitescope.app.pipeline import audit_site
+from sitescope.core.models import Category, PageSnapshot, RuleResult, Viewport
+from sitescope.core.profile import load_profile
+
+pytestmark = pytest.mark.browser
+
+HEAD = (
+    '<!doctype html><html lang="tr"><head><title>Deneme</title>'
+    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+)
+# One file of the site: its content type and body.
+File = tuple[str, bytes]
+Serve = Callable[[dict[str, File]], str]
+
+
+def html(body: str, head: str = "") -> File:
+    page = f"{HEAD}{head}</head><body>{body}</body></html>"
+    return "text/html; charset=utf-8", page.encode()
+
+
+@pytest.fixture
+def serve() -> Iterator[Serve]:
+    """Serves the given files by path on a local port and gives the site's address."""
+    servers: list[ThreadingHTTPServer] = []
+
+    def start(files: dict[str, File]) -> str:
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                kind, body = files.get(self.path, ("text/plain", b""))
+                self.send_response(200 if self.path in files else 404)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_port}"
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+async def browser() -> AsyncIterator[PlaywrightBrowser]:
+    started = PlaywrightBrowser(timeout_seconds=10, allow_private_hosts=True)
+    yield started
+    await started.close()
+
+
+async def snap(
+    browser: PlaywrightBrowser, url: str, viewport: Viewport = "mobile"
+) -> PageSnapshot:
+    session = await browser.open_context(viewport)
+    try:
+        return await browser.snapshot(session, url)
+    finally:
+        await browser.close_context(session)
+
+
+async def judged(
+    browser: PlaywrightBrowser, url: str, category: Category, rule_id: str
+) -> RuleResult:
+    """The rule's result for the start page of a one-page audit in the real line."""
+    audit = await audit_site(
+        url,
+        [category],
+        browser=browser,
+        http=FakeHttp({}),
+        max_pages=1,
+        max_text_bytes=100_000,
+        params=load_profile().params,
+    )
+    [result] = [r for r in audit.pages[0].results if r.rule_id == rule_id]
+    return result
+
+
+TARGETS = html(
+    '<div style="width: 900px">wide</div>'
+    '<nav><a id="big" href="/a" style="display: inline-block; padding: 12px">Büyük</a>'
+    '<a id="small" href="/b" style="display: inline-block; font-size: 10px">k</a></nav>'
+    '<p>Bir cümlenin <a id="inline" href="/c">içindeki</a> bağlantı.</p>'
+    '<button id="hidden" style="display: none">Gizli</button>'
+    '<button id="clipped" style="position: absolute; width: 1px; height: 1px; '
+    'overflow: hidden; padding: 0; border: 0">Okuyucu</button>'
+    '<form><input id="field" style="height: 30px"><button style="height: 30px">Gönder</button></form>'
+)
+
+
+async def test_overflow_and_tap_targets_are_measured(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    page = await snap(browser, serve({"/": TARGETS}))
+
+    assert page.overflow_px is not None and page.overflow_px > 400
+    assert page.tap_targets is not None
+    sizes = {target.selector: target for target in page.tap_targets}
+    # Not the link inside the sentence, the hidden button or the clipped one.
+    assert set(sizes) == {"#big", "#small", "#field", "html > body > form > button"}
+    assert sizes["#big"].height >= 24 and sizes["#big"].width >= 24
+    assert sizes["#small"].width < 24
+
+
+async def test_a_page_that_fits_has_no_overflow(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    page = await snap(browser, serve({"/": html("<p>Sığar.</p>")}))
+
+    assert page.overflow_px == 0
+    assert page.tap_targets == []
+
+
+async def test_the_mobile_rule_scores_what_the_browser_measured(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    result = await judged(browser, serve({"/": TARGETS}), "B", "B4")
+
+    assert result.measured["items_measured"] == 3
+    assert result.measured["tap_targets"] == 4
+    assert result.measured["small_tap_targets"] == 1
+    # The tag is there, the page overflows, 3 of 4 targets (75 %) are large enough.
+    assert result.ratio == pytest.approx((1 + 0 + (0.75 - 0.7) / 0.3) / 3)
+    assert {finding.selector for finding in result.findings} == {"html", "#small"}
