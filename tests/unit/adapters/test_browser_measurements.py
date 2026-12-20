@@ -1,7 +1,9 @@
 """What PlaywrightBrowser measures on the rendered page, in a real Chromium, and the
 rules that read it through the audit line."""
 
+import struct
 import threading
+import zlib
 from collections.abc import AsyncIterator, Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -138,3 +140,162 @@ async def test_the_mobile_rule_scores_what_the_browser_measured(
     # The tag is there, the page overflows, 3 of 4 targets (75 %) are large enough.
     assert result.ratio == pytest.approx((1 + 0 + (0.75 - 0.7) / 0.3) / 3)
     assert {finding.selector for finding in result.findings} == {"html", "#small"}
+
+
+def png(width: int) -> File:
+    """A one-row grey PNG of the given width."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", width, 1, 8, 0, 0, 0, 0)
+    row = zlib.compress(b"\x00" + bytes(width))
+    return "image/png", (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", row)
+        + chunk(b"IEND", b"")
+    )
+
+
+IMAGES = {
+    "/": html(
+        '<img id="fits" src="/small.png" width="100" height="10" alt="">'
+        '<img id="oversized" src="/big.png" width="100" height="10" alt="">'
+        '<img id="unshown" src="/big.png" width="100" style="display: none" alt="">'
+        '<div style="height: 3000px; background: url(/background.png)"></div>'
+        '<img id="late" src="/small.png" width="100" height="10" alt="">'
+        '<img id="lazy" src="/lazy.png" width="100" height="10" loading="lazy" alt="">'
+    ),
+    "/small.png": png(200),
+    "/big.png": png(900),
+    "/lazy.png": png(100),
+    "/background.png": png(50),
+}
+
+
+async def test_images_are_measured_as_the_page_shows_them(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    base = serve(IMAGES)
+
+    page = await snap(browser, base)
+
+    assert page.images is not None
+    seen = [
+        (i.url.removeprefix(base), i.natural_width, i.shown_width, i.lazy)
+        for i in page.images
+    ]
+    # In the order of the page; the stylesheet's background image is not among them.
+    assert seen == [
+        ("/small.png", 200, 100, False),
+        ("/big.png", 900, 100, False),
+        ("/big.png", 900, 0, False),
+        ("/small.png", 200, 100, False),
+        ("/lazy.png", 100, 100, True),
+    ]
+    assert [i.below_first_screen for i in page.images] == [
+        False,
+        False,
+        False,
+        True,
+        True,
+    ]
+
+
+async def test_the_image_rule_scores_what_the_browser_measured(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    base = serve(IMAGES)
+
+    result = await judged(browser, base, "C", "C4")
+
+    assert result.measured["total"] == 5
+    # Every file is a PNG, so none of the five is suitable.
+    assert result.measured["failed"] == 5
+    messages = {f.resource_url: [] for f in result.findings}
+    for finding in result.findings:
+        messages[finding.resource_url].append(finding.message)
+    assert any("2 katından büyük" in m for m in messages[f"{base}/big.png"])
+    assert not any("2 katından büyük" in m for m in messages[f"{base}/small.png"])
+    assert [("gecikmeli yüklenmiyor" in f.message) for f in result.findings] == [
+        False,
+        False,
+        False,
+        True,
+        False,
+    ]
+
+
+# The stylesheet takes the outline away from every element; two of them put
+# something else in its place.
+FOCUS_STYLES = (
+    b":focus { outline: none; } a, button { transition: all 5s; }"
+    b"#shadow:focus { box-shadow: 0 0 0 3px blue; }"
+    b"#filled:focus { background: yellow; }"
+)
+FOCUS = {
+    "/": html(
+        '<a id="plain" href="/a">Bir</a> <a id="shadow" href="/b">İki</a> '
+        '<button id="filled">Üç</button> <input id="field"> '
+        '<span id="skipped">odaklanamaz</span>',
+        head='<link rel="stylesheet" href="/site.css">',
+    ),
+    "/site.css": ("text/css", FOCUS_STYLES),
+}
+
+
+async def test_the_tab_key_walks_the_focusable_elements_and_notes_the_indicator(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    page = await snap(browser, serve(FOCUS))
+
+    assert page.focus_checks is not None
+    assert [(check.selector, check.indicator) for check in page.focus_checks] == [
+        ("#plain", False),
+        ("#shadow", True),
+        ("#filled", True),
+        ("#field", False),
+    ]
+    # Nothing was added to the page for the walk: the console stayed quiet.
+    assert page.console_errors is None
+
+
+async def test_the_browser_default_outline_is_an_indicator(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    links = "".join(f'<a href="/{n}">Bağlantı {n}</a> ' for n in range(12))
+
+    page = await snap(browser, serve({"/": html(links)}))
+
+    assert page.focus_checks is not None
+    assert len(page.focus_checks) == 10  # the first ten, not all twelve
+    assert all(check.indicator for check in page.focus_checks)
+
+
+async def test_a_page_without_focusable_elements_is_walked_to_nothing(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    page = await snap(browser, serve({"/": html("<p>Yalnızca metin.</p>")}))
+
+    assert page.focus_checks == []
+
+
+async def test_the_keyboard_rule_fails_a_page_whose_stylesheet_removes_the_outline(
+    browser: PlaywrightBrowser, serve: Serve
+) -> None:
+    removed = {
+        "/": html(
+            '<main><h1>Başlık</h1><a id="one" href="/a">Bir</a> '
+            '<a id="two" href="/b">İki</a></main>',
+            head='<link rel="stylesheet" href="/site.css">',
+        ),
+        "/site.css": ("text/css", b":focus { outline: none; }"),
+    }
+
+    result = await judged(browser, serve(removed), "A", "A5")
+
+    assert "odak göstergesi: sağlanmadı" in result.explanation
+    assert "2 öğenin 0 tanesinde var" in result.explanation
+    assert {"#one", "#two"} <= {finding.selector for finding in result.findings}

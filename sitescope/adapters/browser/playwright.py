@@ -35,9 +35,11 @@ from sitescope.core.models import (
     AxeViolation,
     CollectionNote,
     Cookie,
+    FocusCheck,
     PageSnapshot,
     PerfMetrics,
     Resource,
+    ShownImage,
     TapTarget,
     Viewport,
 )
@@ -173,6 +175,79 @@ _LAYOUT = (
 # shortcut: a page with more targets is judged by its first ones; raise the limit if
 # real pages reach it.
 _TARGET_LIMIT = 500
+
+# The img elements that show a file from the network, as they are laid out. Lazy ones
+# have loaded by now: the page was scrolled to its end. An image is below the first
+# screen when its top edge is under the screen's height on the unscrolled page.
+_IMAGES = """
+(limit) => {
+  const screen = document.documentElement.clientHeight;
+  return [...document.images]
+    .filter((image) => image.currentSrc && !image.currentSrc.startsWith("data:"))
+    .slice(0, limit)
+    .map((image) => {
+      const box = image.getBoundingClientRect();
+      const shown = box.width > 0 && image.checkVisibility();
+      return {
+        url: image.currentSrc,
+        natural_width: image.naturalWidth,
+        shown_width: shown ? box.width : 0,
+        below_first_screen: shown && box.top + scrollY >= screen,
+        lazy: image.loading === "lazy",
+      };
+    });
+}
+"""
+# shortcut: as with the targets, a page with more images is judged by its first ones.
+_IMAGE_LIMIT = 500
+
+# From the architecture document: the Tab key walks the first ten focusable elements,
+# as the last step of collection and for two seconds at most.
+_FOCUS_STEPS = 10
+_FOCUS_SECONDS = 2
+# The element the Tab key just reached: does it look different with the focus than
+# without? What counts is the outline, the shadow, the border and the background; a
+# side that is not drawn compares as "none" whatever colour it would have. A style
+# that fades in would still look unfocused at the moment it is read, so the element's
+# transitions are finished first; nothing is added to the page for it, which a content
+# security policy would refuse. null when the focus is on no element of the page.
+_FOCUS_CHECK = (
+    """
+() => {
+"""
+    + _SELECTOR_OF
+    + """
+  const element = document.activeElement;
+  if (!element || element === document.body || element === document.documentElement) {
+    return null;
+  }
+  const drawn = (style, width, color) =>
+    style === "none" || parseFloat(width) === 0 ? "none" : `${style} ${width} ${color}`;
+  const look = () => {
+    getComputedStyle(element).outlineStyle;  // starts what the change of focus fades
+    for (const running of element.getAnimations()) {
+      if (running instanceof CSSTransition) running.finish();
+    }
+    const s = getComputedStyle(element);
+    return [
+      drawn(s.outlineStyle, s.outlineWidth, s.outlineColor),
+      s.boxShadow,
+      ...["Top", "Right", "Bottom", "Left"].map((side) =>
+        drawn(s[`border${side}Style`], s[`border${side}Width`], s[`border${side}Color`])
+      ),
+      s.backgroundColor,
+      s.backgroundImage,
+    ].join("|");
+  };
+  const focused = look();
+  element.blur();
+  const plain = look();
+  // Back, so the next Tab goes on from here.
+  element.focus({ preventScroll: true });
+  return { selector: selectorOf(element), indicator: focused !== plain };
+}
+"""
+)
 
 # The pinned axe-core build; its version, source and digest are in vendor/README.md.
 _AXE_SOURCE = (Path(__file__).parent / "vendor" / "axe.min.js").read_text(
@@ -480,6 +555,31 @@ class PlaywrightBrowser:
         except PlaywrightError:  # the page went away while its request was checked
             pass
 
+    async def _focus_walk(self, page: Page, url: str) -> list[FocusCheck] | None:
+        """What the first elements the Tab key reaches look like with the focus.
+
+        The last step of collection: the key presses reach the page's own scripts.
+        Cut short, it keeps what it has; None when it has nothing.
+        """
+        checks: list[FocusCheck] = []
+        try:
+            async with asyncio.timeout(_FOCUS_SECONDS):
+                for _ in range(_FOCUS_STEPS):
+                    await page.keyboard.press("Tab")
+                    reached = await page.evaluate(_FOCUS_CHECK)
+                    if reached is None:
+                        break  # the focus left the page: no further element
+                    check = FocusCheck.model_validate(reached)
+                    if check.selector in {seen.selector for seen in checks}:
+                        break  # the focus is going round
+                    checks.append(check)
+        except (TimeoutError, PlaywrightError, ValidationError) as error:
+            logger.warning(
+                "focus walk cut short: url=%s error=%s", url, type(error).__name__
+            )
+            return checks or None
+        return checks
+
     async def _collect(
         self, session: PlaywrightSession, page: Page, url: str, target: str
     ) -> PageSnapshot:
@@ -568,12 +668,15 @@ class PlaywrightBrowser:
             perf = PerfMetrics.model_validate(measured)
         except ValidationError:  # the page replaced the measurements with its own value
             perf = None
-        # None for both when the page does not answer: the rule then leaves them out.
+        # None for all when the page does not answer: the rules then leave them out.
         overflow_px: float | None = None
         tap_targets: list[TapTarget] | None = None
+        images: list[ShownImage] | None = None
         try:
             async with asyncio.timeout(self._timeout):
                 layout = await page.evaluate(_LAYOUT, _TARGET_LIMIT)
+                shown = await page.evaluate(_IMAGES, _IMAGE_LIMIT)
+            images = [ShownImage.model_validate(image) for image in shown]
             tap_targets = [
                 TapTarget.model_validate(target) for target in layout["tap_targets"]
             ]
@@ -586,7 +689,7 @@ class PlaywrightBrowser:
             TypeError,
             ValueError,
         ) as error:  # the last four: the page changed what the script reads with
-            tap_targets = None
+            tap_targets = images = None
             logger.warning(
                 "layout not measured: url=%s error=%s", url, type(error).__name__
             )
@@ -625,6 +728,7 @@ class PlaywrightBrowser:
                 url,
                 type(error).__name__,
             )
+        focus_checks = await self._focus_walk(page, url)
         notes: list[CollectionNote] = []
         if cut_short:
             notes.append("partial_load")
@@ -654,5 +758,7 @@ class PlaywrightBrowser:
             or None,
             overflow_px=overflow_px,
             tap_targets=tap_targets,
+            images=images,
+            focus_checks=focus_checks,
             notes=notes,
         )

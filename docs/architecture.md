@@ -193,7 +193,7 @@ Her kural ölçümünü üç yöntemden biriyle orana çevirir: doğru olanları
 | A2 Renk kontrastı | Metinlerin %100'ü yeterli | %70 ve altı |
 | A3 Formlar | Alanların %100'ü etiketli | %50 ve altı |
 | A4 Yapı | 4 madde: tek ana başlık, atlamayan sıra, ana bölge, belge dili | Hiçbiri |
-| A5 Klavye ve odak | 3 madde: sıra bozan öğe yok, odak göstergesi var, içeriğe atlama yolu var | Hiçbiri |
+| A5 Klavye ve odak | 3 madde: sıra bozan öğe yok, odak göstergesi var, içeriğe atlama yolu var. Odak göstergesi: Tab ile ilk 10 odaklanabilir öğe gezilir; gösterge outline, gölge, kenarlık ya da arka plan değişimidir; 10 öğenin en az 4'ünde (%40) varsa madde sağlanır. Gezinti toplamanın son adımıdır ve 2 saniyeyle sınırlıdır | Hiçbiri |
 | B1 Başlık ve açıklama | 3 madde: başlık 10–60 karakter, açıklama 50–160 karakter, başlıklar benzersiz | Hiçbiri |
 | B2 Taranabilirlik | 5 madde; beşincisi kırık iç bağlantı oranıdır ve %0'da tam sayılır | Hiçbiri; kırık bağlantı %10 ve üstü |
 | B3 Yapısal veri | 4 madde: paylaşım başlığı, açıklaması, görseli, yapısal veri | Hiçbiri |
@@ -201,7 +201,7 @@ Her kural ölçümünü üç yöntemden biriyle orana çevirir: doğru olanları
 | C1 Yüklenme | 2,5 saniye ve altı | 4 saniye ve üstü |
 | C2 Kararlılık ve tepki | Düzen kayması 0,1 ve altı; engelleme 200 ms ve altı | 0,25 ve üstü; 600 ms ve üstü |
 | C3 Sayfa ağırlığı | 1,5 MB ve altı; 50 istek ve altı | 5 MB ve üstü; 150 istek ve üstü |
-| C4 Görseller | Görsellerin %100'ü uygun | %30 ve altı |
+| C4 Görseller | Görsellerin %100'ü uygun. Uygun görsel, kendisine uygulanan ölçütlerin hepsini sağlar: modern biçim; doğal genişlik gösterilen genişliğin en çok 2 katı; ilk ekranın altındaysa gecikmeli yükleme (ilk ekrandaki görselde gecikmeli yükleme kusur değildir). CSS arka plan görselleri sayılmaz | %30 ve altı |
 | C5 Önbellek ve sıkıştırma | Dosyaların %100'ü | %50 ve altı |
 | D1 HTTPS | 3 madde: yönlendirme, geçerli sertifika, HSTS | Hiçbiri |
 | D2 Güvenlik başlıkları | 4 başlık da var | Hiçbiri |

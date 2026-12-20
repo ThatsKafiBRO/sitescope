@@ -95,8 +95,22 @@ CASES: dict[tuple[str, Scope], Case] = {
         ["4 maddeden 3 tanesi sağlandı", "tek ana başlık: sağlanmadı"],
     ),
     ("A5", "page"): Case(
-        [_page("<main></main>", axe_violations=[violation("tabindex", "a")])],
-        ["3 maddeden 2 tanesi sağlandı", "klavye sırası: sağlanmadı"],
+        [
+            _page(
+                "<main></main>",
+                axe_violations=[violation("tabindex", "a")],
+                focus_checks=[
+                    {"selector": f"#f{n}", "indicator": n < 5} for n in range(10)
+                ],
+            )
+        ],
+        [
+            "3 maddeden 2 tanesi sağlandı",
+            "klavye sırası: sağlanmadı",
+            "10 öğenin 5 tanesinde var",
+            "en az %40",
+        ],
+        thresholds={"focus_indicator_min_ratio": 0.6},
     ),
     ("B1", "page"): Case(
         [_page("<title>Kısa</title>")],
@@ -193,16 +207,23 @@ CASES: dict[tuple[str, Scope], Case] = {
         [
             _page(
                 resources=[
-                    resource("a.jpg", "image", content_type="image/jpeg"),
-                    *(
-                        resource(f"{n}.webp", "image", content_type="image/webp")
-                        for n in range(3)
-                    ),
-                ]
+                    resource(f"{n}.webp", "image", content_type="image/webp")
+                    for n in range(4)
+                ],
+                images=[
+                    {
+                        "url": f"{URL}{n}.webp",
+                        "natural_width": 500 if n == 0 else 200,
+                        "shown_width": 200,
+                        "below_first_screen": False,
+                        "lazy": False,
+                    }
+                    for n in range(4)
+                ],
             )
         ],
-        ["4 görselden 1 tanesinde", "%75", "%30 ve altı sıfır"],
-        thresholds={"zero_ratio": 0.5},
+        ["4 görselden 1 tanesinde", "%75", "%30 ve altı sıfır", "en çok 2 katı"],
+        thresholds={"zero_ratio": 0.5, "oversize_factor": 3},
     ),
     ("C5", "page"): Case(
         [

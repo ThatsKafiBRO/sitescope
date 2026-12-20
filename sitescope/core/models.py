@@ -66,6 +66,24 @@ class TapTarget(Model):
     height: float
 
 
+class ShownImage(Model):
+    """An img element as the page shows it."""
+
+    url: str  # the file the browser chose for it
+    natural_width: float  # of the file, in CSS pixels; 0 when it did not load
+    shown_width: float  # in CSS pixels; 0 when the element is not shown
+    below_first_screen: bool
+    lazy: bool  # loading="lazy"
+
+
+class FocusCheck(Model):
+    """An element the Tab key reached, and whether it then looked different: its
+    outline, shadow, border or background changed."""
+
+    selector: str
+    indicator: bool
+
+
 class PageSnapshot(Model):
     """Everything collected for one page.
 
@@ -89,6 +107,12 @@ class PageSnapshot(Model):
     overflow_px: float | None = None
     # The visible links, buttons and form fields; links inside a text are left out.
     tap_targets: list[TapTarget] | None = None
+    # The img elements that show a file from the network; CSS backgrounds are not
+    # among them.
+    images: list[ShownImage] | None = None
+    # The first elements the Tab key reached, in that order; empty when it reached
+    # none.
+    focus_checks: list[FocusCheck] | None = None
     notes: list[CollectionNote] = []
 
 
