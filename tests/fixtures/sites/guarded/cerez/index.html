@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Çerez penceresi olan sayfa</title>
+  <style>
+    .cookie-banner { position: fixed; bottom: 0; left: 0; right: 0; padding: 1rem; background: #ffffff; border-top: 2px solid #1a1a1a; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Çerez penceresi olan sayfa</h1>
+    <p>Bu sayfa açılışta bir çerez onay penceresi gösterir.</p>
+  </main>
+  <div class="cookie-banner" role="dialog" aria-label="Çerez tercihleri">
+    <p>Deneyiminizi iyileştirmek için çerez kullanıyoruz.</p>
+    <button type="button" id="ayarlar">Ayarları yönet</button>
+    <button type="button" id="kabul">Tümünü kabul et</button>
+  </div>
+  <script>
+    document.getElementById("kabul").addEventListener("click", () => {
+      document.querySelector(".cookie-banner").hidden = true;
+      document.body.dataset.consent = "accepted";
+    });
+  </script>
+</body>
+</html>

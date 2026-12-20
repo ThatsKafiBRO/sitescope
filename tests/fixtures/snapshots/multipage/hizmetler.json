@@ -1,0 +1,28 @@
+{
+  "url": "http://multipage.test/hizmetler.html",
+  "final_url": "http://multipage.test/hizmetler.html",
+  "status": 200,
+  "redirect_chain": [],
+  "headers": {
+    "cache-control": "public, max-age=3600",
+    "content-length": "1653",
+    "content-security-policy": "default-src 'self'",
+    "content-type": "text/html; charset=utf-8",
+    "date": "Fri, 04 Dec 2026 14:53:34 GMT",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "server": "fixture-sites",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY"
+  },
+  "html": "<!DOCTYPE html><html lang=\"tr\"><head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Hizmetler – Defne Kitabevi</title>\n  <meta name=\"description\" content=\"Defne Kitabevi'nin hizmetleri: kitap siparişi, okuma etkinlikleri ve okullar için toplu kitap temini.\">\n  <link rel=\"canonical\" href=\"http://multipage.test/hizmetler.html\">\n  <meta property=\"og:title\" content=\"Hizmetler – Defne Kitabevi\">\n  <meta property=\"og:description\" content=\"Defne Kitabevi'nin hizmetleri: kitap siparişi, okuma etkinlikleri ve okullar için toplu kitap temini.\">\n  <meta property=\"og:image\" content=\"http://multipage.test/logo.svg\">\n  <script type=\"application/ld+json\">\n    {\"@context\": \"https://schema.org\", \"@type\": \"Organization\", \"name\": \"Defne Kitabevi\", \"url\": \"http://multipage.test/\"}\n  </script>\n  <link rel=\"stylesheet\" href=\"/style.css\">\n</head>\n<body>\n  <a class=\"skip-link\" href=\"#icerik\">İçeriğe atla</a>\n  <header>\n    <nav aria-label=\"Ana menü\">\n      <ul>\n        <li><a href=\"/\">Ana sayfa</a></li>\n        <li><a href=\"/hakkimizda.html\">Hakkımızda</a></li>\n        <li><a href=\"/hizmetler.html\">Hizmetler</a></li>\n        <li><a href=\"/iletisim.html\">İletişim</a></li>\n        <li><a href=\"/gizlilik.html\">Gizlilik politikası</a></li>\n      </ul>\n    </nav>\n  </header>\n  <main id=\"icerik\">\n    <h1>Hizmetler</h1>\n    <ul>\n      <li>Kitap siparişi</li>\n      <li>Okuma etkinlikleri</li>\n      <li>Okullar için toplu kitap temini</li>\n    </ul>\n  </main>\n  <footer>\n    <p>İletişim: <a href=\"mailto:bilgi@example.com\">bilgi@example.com</a></p>\n  </footer>\n\n\n</body></html>",
+  "axe_violations": null,
+  "perf": {
+    "lcp_ms": 48.0,
+    "cls": 0.0,
+    "tbt_ms": 0.0
+  },
+  "resources": null,
+  "cookies": null,
+  "console_errors": null
+}
