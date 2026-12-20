@@ -115,6 +115,7 @@ Sık gerekenler:
 |---|---|---|
 | `SITESCOPE_LLM` | AI sağlayıcısı: `off`, `gemini`, `claude`, `auto` | `off` |
 | `SITESCOPE_GEMINI_API_KEY`, `SITESCOPE_ANTHROPIC_API_KEY` | AI anahtarları | boş |
+| `SITESCOPE_PAGESPEED_API_KEY` | PageSpeed anahtarı; boşken C1 ve C2 ölçülmez | boş |
 | `SITESCOPE_DATABASE_URL` | Veritabanı; yayında PostgreSQL | yerel SQLite dosyası |
 | `SITESCOPE_ALLOWLIST` | Erişimli hesapların e-posta adresleri | boş |
 | `SITESCOPE_GITHUB_CLIENT_ID`, `SITESCOPE_GOOGLE_CLIENT_ID` ve gizli değerleri | Sağlayıcıyla giriş; ikisi de yoksa sağlayıcı sunulmaz | boş |
@@ -208,8 +209,9 @@ Adres http ya da https değilse çıkış kodu 2, denetim sürdürülemezse 1'di
 
 - **Otomatik denetim insan değerlendirmesinin yerini tutmaz.** Kurallar ölçülebilen işaretlere bakar; puan bir
   uygunluk belgesi değildir.
-- **C1 ve C2 bu sürümde ölçülmüyor.** PageSpeed istemcisi (`sitescope/adapters/perflab/`) yazılı ve testlidir ama
-  denetim hattına bağlanmamıştır; iki kural "uygulanamaz" görünür ve 11 puan en yüksek puandan düşer.
+- **C1 ve C2 yalnızca PageSpeed anahtarı varken ölçülür.** `SITESCOPE_PAGESPEED_API_KEY` boşsa PageSpeed çağrılmaz;
+  iki kural "uygulanamaz" görünür ve 11 puan en yüksek puandan düşer. Anahtar varken de yalnızca başlangıç sayfası ve
+  iki sayfa ölçülür. Gerçek servise karşı henüz denenmedi (testler kayıtlı cevaplarla çalışır).
 - **AI kapalıyken ya da giriş yapılmadan** E1, E2 ve E4 uygulanamaz (15 puan); ölçülebilir en yüksek puan 85'tir.
   `SITESCOPE_LLM=mock` ayarı bu sürümde `off` gibi davranır.
 - **AI puanları göstergedir.** Modelin insan puanlarıyla uyumu henüz ölçülmedi

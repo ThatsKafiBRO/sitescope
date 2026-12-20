@@ -267,7 +267,10 @@ async def audit_site(
         # published.
         pagespeed: dict[str, PerfMetrics] = {}
         if perflab and Need.PERF in needs:
+            before = clock()
             pagespeed = await perflab.measure(plan.pages, viewport)
+            # The limit is for opening pages; the service's time is not theirs.
+            started += clock() - before
 
         collected: list[PageSnapshot] = []
         outcomes: list[PageOutcome] = []
