@@ -162,6 +162,21 @@ def test_the_pdf_html_has_the_same_sections_and_escapes_page_text() -> None:
     assert '<html lang="tr">' in html
 
 
+def test_the_pdf_html_shows_fix_plan_code_as_text() -> None:
+    html = pdf.html(_with(ai_outputs={"fix_plan": PLAN}))
+
+    assert "<pre>&lt;img src=&quot;a.png&quot; alt=&quot;Kampanya&quot;&gt;" in html
+    assert "<img" not in html
+
+
+def test_stored_ai_outputs_in_an_unknown_shape_do_not_break_the_report() -> None:
+    stored = {"fix_plan": {"items": "eski biçim"}, "usage": {"models": "gemini-x"}}
+    report = markdown.render(_with(ai_outputs=stored))
+
+    assert "üretilmedi" in _section(report, "Düzeltme planı")
+    assert "kaydedilmedi" in _section(report, "Yöntem ve sınırlar")
+
+
 async def test_the_pdf_is_printed_by_the_browser_from_the_report_html() -> None:
     class Printing(FakeBrowser):
         def __init__(self) -> None:

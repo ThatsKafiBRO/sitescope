@@ -10,7 +10,7 @@ from typing import Any
 import anthropic
 import httpx2
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from sitescope.adapters.llm import claude
 from sitescope.adapters.llm.claude import ClaudeClient
@@ -122,6 +122,19 @@ async def test_claude_answer_outside_the_schema_is_invalid_output() -> None:
     with pytest.raises(InvalidOutput) as raised:
         await _claude().run(TASK)
 
+    assert "Merhaba" not in str(raised.value)
+
+
+async def test_claude_answer_the_sdk_cannot_parse_is_invalid_output() -> None:
+    with pytest.raises(ValidationError) as broken:
+        Review.model_validate({"score": "Merhaba."})
+    FakeSdk.answer = broken.value  # the SDK validates the answer while parsing
+
+    with pytest.raises(InvalidOutput) as raised:
+        await _claude().run(TASK)
+
+    # Not Unreachable: the fallback and the retry treat the two differently.
+    assert "content_review" in str(raised.value)
     assert "Merhaba" not in str(raised.value)
 
 
