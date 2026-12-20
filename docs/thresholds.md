@@ -97,3 +97,36 @@ için elde gerçek bir site ölçümü yok; karar gerçek sitelerle yapılacak a
 Eşik değişmediği için kural testlerinde güncellenecek bir beklenti yoktur. Profildeki her sayısal eşiğin
 kuralın sonucunu değiştirdiğini `tests/unit/rules/test_explanations.py` denetler; bir eşik değiştiğinde aynı
 commit'te bu belgeye bir satır eklenir.
+
+## Gerçek sitelerle kalibrasyon
+
+**Durum: yapılmadı.** Site listesi henüz seçilmedi ve hiçbir gerçek site denetlenmedi; bu yüzden
+`sitescope/profiles/default.yaml` içindeki hiçbir eşik değişmedi. Aşağıdaki tablolar ölçümle doldurulacak.
+
+### Nasıl çalıştırılır
+
+1. `eval/calibration/sites.txt` dosyasına en az 10 site yazılır: satır başına bir adres, `#` ile başlayan satır
+   yorumdur. Siteler bot koruması olmayan ve robots.txt'i izin veren sitelerden seçilir.
+2. Önce `bash eval/calibration/check.sh` çalıştırılır; betiği sahte bir denetimle, ağa çıkmadan sınar ve `ok` yazar.
+3. `bash eval/calibration/run.sh` her site için `sitescope audit <adres> --pages 5 --json` çalıştırır ve sonucu
+   `eval/calibration/results/<site>.json` dosyasına yazar. Başarısız denetimin hata çıktısı `<site>.err` olur.
+4. Siteler sırayla denetlenir; ikisi arasında 30 saniye beklenir. Sayfa sayısı `CALIBRATION_PAGES`, bekleme
+   `CALIBRATION_DELAY` ortam değişkeniyle değişir. Bu iki varsayılan ölçüm değil, seçimdir.
+
+### Denetlenen siteler
+
+| # | Site | Tarih | Sayfa | Puan | Mantıksız görünen kural |
+|---|---|---|---|---|---|
+| 1–10 | TODO (Y87: site listesi) | TODO | TODO | TODO | TODO |
+
+### Eşik önerileri
+
+| Kural | Parametre | Eski değer | Önerilen değer | Gerekçe | Hangi sitelerde görüldü | Onay |
+|---|---|---|---|---|---|---|
+| TODO (Y87: mantıksız puan veren eşikler) | TODO | TODO | TODO | TODO | TODO | TODO |
+
+Bakılacaklar:
+
+- Yukarıdaki "Uç durumlar" tablosundaki oran kurallarının (A1, A2, E3, B2) gerçek sitelerdeki dağılımı.
+- Örnek sitelerle sınanamayan eşikler: A3, B4 (dokunma hedefleri), C1, C2, D3, D4.
+- Bir eşik değişirse aynı commit'te profil, bu tablo ve kural testlerindeki beklentiler birlikte güncellenir.
