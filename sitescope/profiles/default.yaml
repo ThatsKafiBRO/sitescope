@@ -98,7 +98,34 @@ rules:
     params: {full_ratio: 1.0, zero_ratio: 0.4}
   E3:  # link texts
     weight: 3
-    params: {full_ratio: 1.0, zero_ratio: 0.7}
+    params:
+      full_ratio: 1.0
+      zero_ratio: 0.7
+      # A text fails when it is nothing but one of these; letter case, spaces
+      # and closing punctuation do not count.
+      vague_texts:
+        - tıklayın
+        - tıklayınız
+        - tıkla
+        - buraya tıklayın
+        - buraya
+        - burada
+        - buradan
+        - devamı
+        - devamını oku
+        - daha fazla
+        - daha fazlası
+        - detay
+        - detaylar
+        - bağlantı
+        - link
+        - click here
+        - click
+        - here
+        - read more
+        - learn more
+        - more
+        - details
   E4:  # language consistency (AI)
     weight: 3
     params: {errors_per_1000_words_full: 1, errors_per_1000_words_zero: 10}

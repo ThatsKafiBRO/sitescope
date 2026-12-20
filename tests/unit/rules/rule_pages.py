@@ -6,6 +6,7 @@ from sitescope.core.models import (
     AxeViolation,
     LinkCheck,
     PageSnapshot,
+    Probes,
     RuleResult,
     SiteRef,
     SiteSnapshot,
@@ -88,6 +89,7 @@ async def evaluate_site(
     pages: list[PageSnapshot],
     sitemap_urls: list[str] | None = None,
     link_checks: list[LinkCheck] | None = None,
+    probes: Probes | None = None,
 ) -> RuleResult:
     """Run a site rule on the given pages with the default profile's parameters."""
     site = SiteSnapshot(
@@ -95,6 +97,7 @@ async def evaluate_site(
         pages=pages,
         sitemap_urls=sitemap_urls,
         link_checks=link_checks,
+        probes=probes,
     )
     params = load_profile().params[rule.id]
     return await rule.evaluate(RuleContext(site=site, page=None, params=params))
