@@ -14,7 +14,14 @@ from fastapi.templating import Jinja2Templates
 from sitescope.core.models import AuditResult, Category, Model
 from sitescope.core.urlguard import Reason, check_address, normalize
 from sitescope.ports.storage import AccessLevel, User
-from sitescope.web.api import MODEL_NOT_OPEN, STORED_DATA, ModelChoice, open_models
+from sitescope.web.api import (
+    MODEL_NOT_OPEN,
+    STORED_DATA,
+    ModelChoice,
+    SiteHistory,
+    Views,
+    open_models,
+)
 from sitescope.web.auth import current_user
 
 ResultLoader = Callable[[str], Awaitable[AuditResult | None]]
@@ -76,7 +83,7 @@ class AccountPages:
 _HERE = Path(__file__).parent
 _SAMPLE_RESULT = _HERE.parents[1] / "tests" / "fixtures" / "sample_audit_result.json"
 
-_CATEGORY_NAMES = {
+_CATEGORY_NAMES: dict[Category, str] = {
     "A": "Erişilebilirlik",
     "B": "SEO",
     "C": "Performans",
@@ -94,6 +101,14 @@ _VIEWPORT_NAMES = {
     "desktop": "Masaüstü",
     "both": "İkisi birden",
 }
+_STATUS_NAMES = {
+    "queued": "Sırada",
+    "running": "Sürüyor",
+    "done": "Bitti",
+    "failed": "Başarısız",
+    "interrupted": "Yarıda kaldı",
+}
+_OVERALL = "Genel puan"
 _MODEL_NAMES = {"auto": "Otomatik", "gemini": "Gemini", "claude": "Claude"}
 _PROVIDER_NAMES = {"github": "GitHub", "google": "Google"}
 
@@ -265,6 +280,56 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
         return RedirectResponse(f"/a/{audit_id}", status_code=303)
 
 
+def _charts(history: SiteHistory) -> list[dict[str, object]]:
+    """One chart for the overall score and one per audited category, each with a
+    line per audited view; the page draws them and lists them from this."""
+    lines = [(_OVERALL, [(v.viewport, v.overall) for v in history.views])]
+    for category, name in _CATEGORY_NAMES.items():
+        lines.append(
+            (
+                name,
+                [(v.viewport, v.categories.get(category, [])) for v in history.views],
+            )
+        )
+    return [
+        {
+            "title": title,
+            "series": [
+                {
+                    "viewport": viewport,
+                    "label": _VIEWPORT_NAMES[viewport],
+                    "points": [point.model_dump() for point in points],
+                }
+                for viewport, points in series
+                if points
+            ],
+        }
+        for title, series in lines
+        if any(points for _, points in series)
+    ]
+
+
+def _add_views(app: FastAPI, views: Views) -> None:
+    @app.get("/sites/{host}", response_class=HTMLResponse)
+    async def trend_page(request: Request, host: str) -> HTMLResponse:
+        history = await views.history(host, request)
+        context = {"host": history.host, "charts": _charts(history)}
+        return _templates.TemplateResponse(request, "trend.html", context)
+
+    @app.get("/batches/{batch_id}", response_class=HTMLResponse)
+    async def batch_page(request: Request, batch_id: str) -> HTMLResponse:
+        batch = await views.batch(batch_id, request)
+        context = {
+            "batch": batch,
+            # Every site of a batch has the same scope; a finished row shows it.
+            "scope": next((r.categories for r in batch.rows if r.categories), ()),
+            "active": any(r.status in ("queued", "running") for r in batch.rows),
+            "category_names": _CATEGORY_NAMES,
+            "status_names": _STATUS_NAMES,
+        }
+        return _templates.TemplateResponse(request, "batch.html", context)
+
+
 def _add_account(app: FastAPI, account: AccountPages) -> None:
     """The pages in front of the account endpoints, which do the work and word the
     answers: none of them tells whether an address has an account."""
@@ -299,15 +364,19 @@ def add_pages(
     form: AuditForm | None = None,
     account: AccountPages | None = None,
     unfinished: Callable[[str], bool] | None = None,
+    views: Views | None = None,
 ) -> None:
-    """Add the pages and their static files; the home page form and the account
-    pages when they are given. ``unfinished`` tells whether an audit without a
-    result is in line, running or stopped: its page then shows the live progress."""
+    """Add the pages and their static files; the home page form, the account pages
+    and the trend and comparison pages when they are given. ``unfinished`` tells
+    whether an audit without a result is in line, running or stopped: its page then
+    shows the live progress."""
     app.mount("/static", StaticFiles(directory=_HERE / "static"), name="static")
     if form is not None:
         _add_form(app, form)
     if account is not None:
         _add_account(app, account)
+    if views is not None:
+        _add_views(app, views)
 
     @app.get("/privacy", response_class=HTMLResponse)
     async def privacy_page(request: Request) -> HTMLResponse:

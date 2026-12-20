@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{# charts: one per score (overall, then each audited category); each has a series per audited view. #}
+{% block title %}{{ host }} puan trendi – SiteScope{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold break-words">{{ host }} puan trendi</h1>
+<p class="mt-2 text-slate-700">Mobil ve masaüstü ayrı çizgilerdir: iki görünüm ayrı ekran boyutuyla ölçülür, puanları birbirinin devamı değildir. Genel puan yalnızca bütün kategorileri kapsayan denetimlerden çizilir.</p>
+<p class="mt-2 text-slate-700">Masaüstü çizgisi kesiklidir. Üçgen işaretli denetimde İçerik kurallarını öncekinden farklı bir model puanlamıştır; o puanı öncekilerle dikkatle karşılaştırın.</p>
+<noscript><p class="mt-4 font-semibold">Grafikler JavaScript ister; aynı puanlar aşağıdaki tablolarda da yazar.</p></noscript>
+
+{% for chart in charts %}
+<section aria-labelledby="grafik-{{ loop.index }}" class="mt-8 rounded-lg border border-slate-300 bg-white p-6">
+  <h2 id="grafik-{{ loop.index }}" class="text-xl font-semibold">{{ chart.title }}</h2>
+  <div class="relative mt-4 h-64">
+    <canvas data-chart="{{ loop.index0 }}" role="img" aria-label="{{ chart.title }} çizgi grafiği; puanlar aşağıdaki tabloda yazar."></canvas>
+  </div>
+  <div class="mt-4 overflow-x-auto">
+    <table aria-labelledby="grafik-{{ loop.index }}" class="w-full border border-slate-300 text-left">
+      <thead>
+        <tr class="border-b border-slate-300">
+          <th scope="col" class="px-4 py-2">Görünüm</th>
+          <th scope="col" class="px-4 py-2">Denetim</th>
+          <th scope="col" class="px-4 py-2">Puan</th>
+          <th scope="col" class="px-4 py-2">Model</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for series in chart.series %}
+        {% for point in series.points %}
+        <tr class="border-b border-slate-200">
+          <td class="px-4 py-2">{{ series.label }}</td>
+          <th scope="row" class="px-4 py-2 font-normal"><a class="underline" href="/a/{{ point.id }}" aria-label="{{ chart.title }}, {{ series.label }}: {{ loop.index }}. denetimin sonucu">{{ loop.index }}. denetim</a></th>
+          <td class="px-4 py-2 font-semibold">{{ point.score | number }} / {{ point.max_score | number }}</td>
+          <td class="px-4 py-2">{% if point.model_changed %}<strong>Model değişti:</strong> {% endif %}{{ point.models | join(", ") or "–" }}</td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+
+{# Read by the script, never run; tojson escapes what could close the element. #}
+<script id="trend-verisi" type="application/json">{{ charts | tojson }}</script>
+<script src="{{ url_for('static', path='vendor/chart.umd.min.js') }}" defer></script>
+<script src="{{ url_for('static', path='trend.js') }}" defer></script>
+{% endblock %}

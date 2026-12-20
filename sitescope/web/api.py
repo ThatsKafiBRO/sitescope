@@ -309,6 +309,15 @@ class Reports:
     pdf: Callable[[AuditResult], Awaitable[bytes]]  # printed by the browser
 
 
+@dataclass(frozen=True)
+class Views:
+    """What the pages show of the endpoints' answers: the same data behind the same
+    checks, so a page tells no more than its endpoint (404 for anyone else)."""
+
+    history: Callable[[str, Request], Awaitable[SiteHistory]]  # by host
+    batch: Callable[[str, Request], Awaitable[BatchView]]  # by batch id
+
+
 def add_api(
     app: FastAPI,
     audits: Audits,
@@ -317,10 +326,10 @@ def add_api(
     admit: Admit | None = None,
     account_level: Callable[[User | None], AccessLevel | None] = _signed_in_level,
     reports: Reports | None = None,
-) -> None:
+) -> Views:
     """Add the JSON endpoints to the application. ``account_level`` tells which
     models an account may choose; without it nobody is offered Claude. The report
-    endpoints are added when ``reports`` is given."""
+    endpoints are added when ``reports`` is given. Returns what the pages reuse."""
     # Audit id -> the account that started it in this process; None for a visitor.
     # An account's stored audits are read from the storage, so they stay its own
     # after a restart; this covers the audits that are not stored yet.
@@ -615,3 +624,5 @@ def add_api(
             SESSION_COOKIE, httponly=True, secure=True, samesite="lax"
         )
         return response
+
+    return Views(history=site_history, batch=batch_view)
