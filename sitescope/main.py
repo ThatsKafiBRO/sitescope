@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import version
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 
@@ -21,11 +20,12 @@ from sitescope.app.cache import AuditCache, CacheKey
 from sitescope.app.jobs import Job, JobManager
 from sitescope.app.pipeline import (
     AuditFailed,
+    OnPage,
     PageOutcome,
+    SiteAudit,
     audit_site,
     audit_time_limit,
     linked_audits,
-    run_rules,
 )
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
@@ -34,13 +34,9 @@ from sitescope.core.models import (
     AuditRequest,
     AuditResult,
     Category,
-    CrawlPlan,
-    PageSnapshot,
-    Probes,
     RuleExplanation,
     RuleResult,
     SiteRef,
-    SiteSnapshot,
 )
 from sitescope.core.profile import Profile, load_profile
 from sitescope.core.scoring import build_scorecard
@@ -62,63 +58,6 @@ logger = logging.getLogger(__name__)
 _UNEXPECTED_FAILURE = "Denetim beklenmeyen bir hatayla durdu."
 
 
-class StartPageUnavailable(Exception):
-    """The start page gave no response, or the address guard refused it."""
-
-
-@dataclass(frozen=True)
-class Engine:
-    """The thin line: one page over plain HTTP, the registered rules, a score card.
-
-    Discovery, the browser, storage and the AI steps join in later slices.
-    """
-
-    http: Http
-    profile: Profile
-
-    async def audit(self, request: AuditRequest) -> AuditResult:
-        """Audit the start page; ValueError when the address is not plain http(s)."""
-        site = normalize(request.url)
-        # The adapter runs the address guard on every hop and answers None when refused.
-        fetched = await self.http.get_text(site.start_url, _MAX_HTML_BYTES)
-        if fetched is None:
-            raise StartPageUnavailable(site.start_url)
-        page = PageSnapshot(
-            url=site.start_url,
-            final_url=fetched.final_url,
-            status=fetched.status,
-            redirect_chain=fetched.redirect_chain,
-            headers=fetched.headers,
-            html=fetched.text,
-        )
-        snapshot = SiteSnapshot(
-            site=site, pages=[page], probes=await self._probe(site.start_url)
-        )
-        results = await run_rules(snapshot, request.categories, self.profile.params)
-        return AuditResult(
-            request=request,
-            site=site,
-            plan=CrawlPlan(pages=[page.url]),
-            scorecard=build_scorecard(results, self.profile),
-            findings=[finding for result in results for finding in result.findings],
-            explanations=_explanations(results),
-            versions=_versions(),
-        )
-
-    async def _probe(self, start_url: str) -> Probes:
-        root = urlsplit(start_url)._replace(path="/", query="")
-        over_http = await self.http.get_text(root._replace(scheme="http").geturl(), 0)
-        over_https = await self.http.get_text(root._replace(scheme="https").geturl(), 0)
-        return Probes(
-            https_redirect=over_http.final_url.startswith("https://")
-            if over_http
-            else None,
-            # shortcut: no answer is "not measured", the port cannot tell a bad
-            # certificate from a closed port; upgrade when the adapter reports why.
-            certificate_valid=True if over_https else None,
-        )
-
-
 def _versions() -> dict[str, str]:
     return {"engine": version("sitescope"), "profile": "default"}
 
@@ -136,6 +75,62 @@ def _explanations(results: list[RuleResult]) -> list[RuleExplanation]:
 
 async def _no_handshake(url: str) -> bool | None:
     return None  # the certificate stays "not measured"
+
+
+async def _collect(
+    request: AuditRequest,
+    max_pages: int,
+    *,
+    browser: Browser,
+    http: Http,
+    profile: Profile,
+    certificate_valid: CertificateCheck,
+    on_page: OnPage | None = None,
+    time_limit_seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    previous: list[str] | None = None,
+) -> SiteAudit:
+    """The full audit of one request; the web line and the command line share it."""
+    return await audit_site(
+        request.url,
+        request.categories,
+        browser=browser,
+        http=http,
+        max_pages=max_pages,
+        max_text_bytes=_MAX_HTML_BYTES,
+        params=profile.params,
+        on_page=on_page,
+        viewport=request.viewport,
+        check_links=partial(check_links, http),
+        probe=partial(
+            run_probes,
+            http,
+            certificate_valid=certificate_valid,
+            max_bytes=_MAX_HTML_BYTES,
+        ),
+        time_limit_seconds=time_limit_seconds,
+        clock=clock,
+        previous=previous,
+    )
+
+
+def _result(
+    request: AuditRequest, audit: SiteAudit, profile: Profile
+) -> tuple[AuditResult, list[RuleResult]]:
+    site: SiteRef = audit.snapshot.site
+    results: list[RuleResult] = [
+        result for page in audit.pages for result in page.results
+    ] + audit.site_results
+    result = AuditResult(
+        request=request,
+        site=site,
+        plan=audit.plan,
+        scorecard=build_scorecard(results, profile, site.start_url),
+        findings=[finding for result in results for finding in result.findings],
+        explanations=_explanations(results),
+        versions=_versions(),
+    )
+    return result, results
 
 
 @dataclass
@@ -279,23 +274,14 @@ class AuditLine:
                 },
             )
 
-        audit = await audit_site(
-            request.url,
-            request.categories,
+        audit = await _collect(
+            request,
+            max_pages,
             browser=self.browser,
             http=self.http,
-            max_pages=max_pages,
-            max_text_bytes=_MAX_HTML_BYTES,
-            params=self.profile.params,
+            profile=self.profile,
+            certificate_valid=self.certificate_valid,
             on_page=on_page,
-            viewport=request.viewport,
-            check_links=partial(check_links, self.http),
-            probe=partial(
-                run_probes,
-                self.http,
-                certificate_valid=self.certificate_valid,
-                max_bytes=_MAX_HTML_BYTES,
-            ),
             time_limit_seconds=self.time_limit_seconds,
             clock=self.clock,
             previous=previous,
@@ -310,34 +296,43 @@ class AuditLine:
                     "explanation": rule.explanation,
                 },
             )
-        site: SiteRef = audit.snapshot.site
-        results: list[RuleResult] = [
-            result for page in audit.pages for result in page.results
-        ] + audit.site_results
-        result = AuditResult(
-            request=request,
-            site=site,
-            plan=audit.plan,
-            scorecard=build_scorecard(results, self.profile, site.start_url),
-            findings=[finding for result in results for finding in result.findings],
-            explanations=_explanations(results),
-            versions=versions,
-        )
+        result, results = _result(request, audit, self.profile)
         self._plans[asked.start_url, max_pages] = tuple(audit.plan.pages)
         self._cache.put(result, results)
         return result
 
 
-def build_engine(settings: Settings | None = None) -> Engine:
-    """Build the audit engine with the adapters the settings select."""
+async def audit_once(
+    request: AuditRequest, max_pages: int, settings: Settings | None = None
+) -> AuditResult:
+    """One audit from the command line, with the adapters the settings select.
+
+    ValueError when the address is not plain http(s); AuditFailed when the audit
+    cannot go on.
+    """
     settings = settings or Settings()
-    return Engine(
-        http=HttpxClient(
-            settings.page_timeout_seconds,
-            allow_private_hosts=settings.allow_private_hosts,
-        ),
-        profile=load_profile(),
+    browser = PlaywrightBrowser(
+        settings.page_timeout_seconds,
+        allow_private_hosts=settings.allow_private_hosts,
+        max_html_bytes=_MAX_HTML_BYTES,
     )
+    http = HttpxClient(
+        settings.page_timeout_seconds,
+        allow_private_hosts=settings.allow_private_hosts,
+    )
+    profile = load_profile()
+    try:
+        audit = await _collect(
+            request,
+            max_pages,
+            browser=browser,
+            http=http,
+            profile=profile,
+            certificate_valid=http.certificate_valid,
+        )
+    finally:
+        await browser.close()
+    return _result(request, audit, profile)[0]
 
 
 def build_app(
