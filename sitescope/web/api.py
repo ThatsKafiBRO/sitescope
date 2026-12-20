@@ -1,5 +1,5 @@
 """JSON endpoints: start an audit, read its status and result, one page, its
-report, delete, a site's history, delete the account, health.
+report, delete, a site's trend, delete the account, health.
 
 A result is open to whoever has its unguessable id. Deleting an audit and reading
 a site's history are for the account that started the audits; everyone else gets
@@ -9,11 +9,18 @@ the 404 of an audit that does not exist, so the answer tells nothing.
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
-from sitescope.core.models import AuditRequest, AuditResult, Category, Finding, Model
+from sitescope.core.models import (
+    AuditRequest,
+    AuditResult,
+    Category,
+    Finding,
+    Model,
+    Viewport,
+)
 from sitescope.core.urlguard import normalize
 from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.auth import SESSION_COOKIE, current_user
@@ -28,6 +35,10 @@ _BOTH_NEEDS_SIGN_IN = "İki görünüm birden için giriş yapmalısınız."
 _MODEL_NEEDS_SIGN_IN = "Model seçimi için giriş yapmalısınız."
 MODEL_NOT_OPEN = "Bu model seçeneği hesabınıza açık değil."
 _NO_REPORT = "Rapor şu anda üretilemiyor."
+_CATEGORIES: tuple[Category, ...] = get_args(Category)
+_VIEWPORTS: tuple[Viewport, ...] = get_args(Viewport)
+_USAGE = "usage"  # the AI usage summary in AuditResult.ai_outputs
+_AI_CATEGORY: Category = "E"  # the only category a model scores
 
 ModelChoice = Literal["auto", "gemini", "claude"]
 
@@ -83,10 +94,76 @@ class PageView(Model):
     findings: list[Finding]
 
 
-class HistoryEntry(Model):
+class TrendPoint(Model):
+    """One audit in a series; the series are oldest first."""
+
     id: str
     score: float
     max_score: float
+    # The models that scored the AI rules; empty where no model had a part.
+    models: tuple[str, ...] = ()
+    # Other models than in the series' last AI-scored audit: compare with care.
+    model_changed: bool = False
+
+
+class ViewTrend(Model):
+    viewport: Viewport
+    # Full audits only: a partial audit's total is not the site's score.
+    overall: list[TrendPoint]
+    categories: dict[Category, list[TrendPoint]]  # only the audited ones
+
+
+class SiteHistory(Model):
+    host: str
+    views: list[ViewTrend]  # only the audited ones, mobile first
+
+
+def _models(result: AuditResult) -> list[str]:
+    usage = result.ai_outputs.get(_USAGE)
+    models = usage.get("models") if isinstance(usage, dict) else None
+    return [str(m) for m in models] if isinstance(models, list) else []
+
+
+def _add(
+    series: list[TrendPoint],
+    audit_id: str,
+    score: float,
+    max_score: float,
+    models: list[str],
+) -> None:
+    last = next((p.models for p in reversed(series) if p.models), models)
+    series.append(
+        TrendPoint(
+            id=audit_id,
+            score=score,
+            max_score=max_score,
+            models=tuple(models),
+            model_changed=bool(models) and sorted(models) != sorted(last),
+        )
+    )
+
+
+def _trend(viewport: Viewport, audits: list[tuple[str, AuditResult]]) -> ViewTrend:
+    """The series of one view from its audits, oldest first."""
+    overall: list[TrendPoint] = []
+    by_category: dict[Category, list[TrendPoint]] = {}
+    for audit_id, result in audits:
+        card, models = result.scorecard, _models(result)
+        if set(result.request.categories) == set(_CATEGORIES):
+            _add(overall, audit_id, card.score, card.max_score, models)
+        for part in card.categories:
+            _add(
+                by_category.setdefault(part.category, []),
+                audit_id,
+                part.score,
+                part.max_score,
+                models if part.category == _AI_CATEGORY else [],
+            )
+    return ViewTrend(
+        viewport=viewport,
+        overall=overall,
+        categories={c: by_category[c] for c in _CATEGORIES if c in by_category},
+    )
 
 
 class Audits(Protocol):
@@ -297,26 +374,27 @@ def add_api(
         return Response(status_code=204)
 
     @app.get("/api/sites/{host}/history")
-    async def site_history(host: str, request: Request) -> list[HistoryEntry]:
-        """The caller's finished audits of the site, oldest first."""
+    async def site_history(host: str, request: Request) -> SiteHistory:
+        """The trend of the caller's finished audits of the site, a view at a time."""
         user = current_user(request)
         try:
             site = normalize(f"https://{host}/").host
         except ValueError:
             raise HTTPException(status_code=404) from None
-        entries = []
+        mine: list[tuple[str, AuditResult]] = []
         for audit_id in await storage.audits_of(user.id) if user else []:
             result = await storage.get_audit(audit_id)
             if result is not None and result.site.host == site:
-                card = result.scorecard
-                entries.append(
-                    HistoryEntry(
-                        id=audit_id, score=card.score, max_score=card.max_score
-                    )
-                )
-        if not entries:  # also when others audited the site: that is not told
+                mine.append((audit_id, result))
+        if not mine:  # also when others audited the site: that is not told
             raise HTTPException(status_code=404)
-        return entries
+        views = [
+            _trend(v, [a for a in mine if a[1].request.viewport == v])
+            for v in _VIEWPORTS
+        ]
+        return SiteHistory(
+            host=site, views=[v for v in views if v.overall or v.categories]
+        )
 
     @app.delete("/api/account", status_code=204)
     async def delete_account(request: Request) -> Response:

@@ -19,6 +19,7 @@ from conftest import (
     PUBLIC_URL,
     VICTIM,
     browser,
+    history_ids,
     register,
     start_audit,
     stored_user,
@@ -79,7 +80,7 @@ def test_attacker_who_registered_the_victims_address_first_is_locked_out_by_the_
     assert merged.email_verified is True
     assert merged.password_hash is None  # the attacker's password is gone
     audit_id = start_audit(victim)
-    assert [entry["id"] for entry in victim.get(HISTORY).json()] == [audit_id]
+    assert history_ids(victim) == [audit_id]
 
     # The session the attacker kept open ended with the password.
     assert attacker.get(HISTORY).status_code == 404
@@ -108,7 +109,7 @@ def test_victim_comes_back_through_the_provider_after_the_merge(
     second = browser(app)  # another device, later
     assert _provider_sign_in(second).status_code == 303
 
-    assert [entry["id"] for entry in second.get(HISTORY).json()] == [audit_id]
+    assert history_ids(second) == [audit_id]
 
 
 # --- Threat row "Sağlayıcıyla giriş": a provider account with an address nobody proved ---
@@ -151,7 +152,7 @@ def test_owner_of_a_verified_account_joins_it_and_keeps_password_and_history(
     assert _provider_sign_in(with_provider).status_code == 303
 
     assert stored_user(storage) == before  # same account, password kept
-    assert [entry["id"] for entry in with_provider.get(HISTORY).json()] == [audit_id]
+    assert history_ids(with_provider) == [audit_id]
     assert with_password.get(HISTORY).status_code == 200
 
 
@@ -197,4 +198,4 @@ def test_provider_user_who_deleted_the_account_comes_back_to_a_new_verified_one(
     assert reopened.id != deleted.id
     assert reopened.email_verified is True
     audit_id = start_audit(again)  # 202: the new account can audit
-    assert [entry["id"] for entry in again.get(HISTORY).json()] == [audit_id]
+    assert history_ids(again) == [audit_id]

@@ -15,6 +15,7 @@ from conftest import (
     PASSWORD,
     VICTIM,
     browser,
+    history_ids,
     register,
     start_audit,
     stored_user,
@@ -125,8 +126,7 @@ def test_request_another_site_sends_with_the_members_cookie_changes_nothing(
     assert [response.status_code for response in refusals] == [403] * 4
     assert asyncio.run(storage.get_session(session_id)) is not None
     assert stored_user(storage).email == VICTIM
-    history = victim.get(HISTORY)
-    assert [entry["id"] for entry in history.json()] == [audit_id]
+    assert history_ids(victim) == [audit_id]
 
 
 def test_the_members_own_page_can_still_change_things(
