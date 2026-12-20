@@ -17,6 +17,7 @@ from sitescope.adapters.http.fake import FakeHttp
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.config import Settings
 from sitescope.core.models import PageSnapshot, Viewport
+from sitescope.core.rules.base import Need
 from sitescope.main import build_app
 from sitescope.ports.browser import BrowserSession
 from sitescope.ports.http import HttpText
@@ -57,9 +58,11 @@ class Gated(FakeBrowser):
         self.release = threading.Event()
         self.viewports: list[Viewport] = []
 
-    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
+    async def open_context(
+        self, viewport: Viewport = "mobile", collect: frozenset[Need] | None = None
+    ) -> BrowserSession:
         self.viewports.append(viewport)
-        return await super().open_context(viewport)
+        return await super().open_context(viewport, collect)
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
         if url == self.failing:

@@ -7,7 +7,8 @@ from sitescope.cli import app
 from sitescope.core.models import AuditResult
 
 # The sample sites live on 127.0.0.1, which the address guard refuses by default.
-LOCAL = {"SITESCOPE_ALLOW_PRIVATE_HOSTS": "true"}
+# No timing service either: a key in the developer's .env would send it real calls.
+LOCAL = {"SITESCOPE_ALLOW_PRIVATE_HOSTS": "true", "SITESCOPE_PAGESPEED_API_KEY": ""}
 runner = CliRunner()
 
 

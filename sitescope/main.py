@@ -57,6 +57,7 @@ from sitescope.core.models import (
     Viewport,
 )
 from sitescope.core.profile import Profile, load_profile
+from sitescope.core.rules.base import Need
 from sitescope.core.scoring import build_scorecard
 from sitescope.core.urlguard import normalize
 from sitescope.ports.browser import Browser, BrowserSession
@@ -205,8 +206,10 @@ class _TurnTaking:
     clock: Callable[[], float]
     waited: float = 0.0
 
-    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
-        return await self.inner.open_context(viewport)
+    async def open_context(
+        self, viewport: Viewport = "mobile", collect: frozenset[Need] | None = None
+    ) -> BrowserSession:
+        return await self.inner.open_context(viewport, collect)
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
         before = self.clock()

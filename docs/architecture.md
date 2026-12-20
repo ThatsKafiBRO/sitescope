@@ -265,7 +265,7 @@ Kapsam seçimi toplamayı da daraltır, çünkü her kural ihtiyaç duyduğu ver
 
 | Seçilmeyen kategori | Atlanan iş |
 |---|---|
-| Erişilebilirlik | axe-core'un sayfada çalıştırılması |
+| Erişilebilirlik | axe-core'un sayfaya eklenip çalıştırılması ve odak gezintisi |
 | SEO | Site haritası okuma ve bağlantı kontrolü |
 | Performans | PageSpeed çağrıları |
 | İçerik | İçerik kurallarının model çağrıları; düzeltme planı seçilen kategoriler için yine üretilir |
@@ -320,7 +320,9 @@ Altı dış bağımlılık arayüz arkasındadır; hangi adaptörün kullanılac
 
 ```
 class Browser(Protocol):
-    async def open_context(self) -> BrowserSession: ...                   # denetim başına yalıtılmış bağlam
+    async def open_context(self, viewport="mobile", collect=None) -> BrowserSession: ...
+    # denetim başına yalıtılmış bağlam; collect: kuralların okuyacağı veriler (boşsa hepsi),
+    # erişilebilirlik yoksa axe-core sayfaya eklenmez
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot: ...
     async def close_context(self, session: BrowserSession) -> None: ...
     async def render_pdf(self, html: str) -> bytes: ...                    # rapor; adrese gitmez

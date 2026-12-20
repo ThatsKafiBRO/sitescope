@@ -202,7 +202,9 @@ PAGE = PageSnapshot(
 
 
 class OnePage:
-    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
+    async def open_context(
+        self, viewport: Viewport = "mobile", collect: frozenset[Need] | None = None
+    ) -> BrowserSession:
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:

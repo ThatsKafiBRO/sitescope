@@ -14,6 +14,7 @@ from sitescope.adapters.http.fake import FakeHttp
 from sitescope.app.pipeline import audit_site
 from sitescope.core.models import Category, PageSnapshot, RuleResult, Viewport
 from sitescope.core.profile import load_profile
+from sitescope.core.rules.base import Need
 
 pytestmark = pytest.mark.browser
 
@@ -32,7 +33,13 @@ def html(body: str, head: str = "") -> File:
 
 
 @pytest.fixture
-def serve() -> Iterator[Serve]:
+def requested() -> list[str]:
+    """The paths the local sites of the test were asked for."""
+    return []
+
+
+@pytest.fixture
+def serve(requested: list[str]) -> Iterator[Serve]:
     """Serves the given files by path on a local port and gives the site's address."""
     servers: list[ThreadingHTTPServer] = []
 
@@ -42,6 +49,7 @@ def serve() -> Iterator[Serve]:
                 pass
 
             def do_GET(self) -> None:
+                requested.append(self.path)
                 kind, body = files.get(self.path, ("text/plain", b""))
                 self.send_response(200 if self.path in files else 404)
                 self.send_header("Content-Type", kind)
@@ -299,3 +307,45 @@ async def test_the_keyboard_rule_fails_a_page_whose_stylesheet_removes_the_outli
     assert "odak göstergesi: sağlanmadı" in result.explanation
     assert "2 öğenin 0 tanesinde var" in result.explanation
     assert {"#one", "#two"} <= {finding.selector for finding in result.findings}
+
+
+# Tells its server once axe is on the page: the collected document cannot show it,
+# since the document is read before the scan.
+WATCHED = html(
+    '<a href="/a">Bir</a><script>const timer = setInterval(() => {'
+    'if (window.axe) { clearInterval(timer); fetch("/axe-seen"); } }, 5);</script>'
+)
+
+
+async def test_axe_is_put_on_the_page_when_everything_is_collected(
+    browser: PlaywrightBrowser, serve: Serve, requested: list[str]
+) -> None:
+    page = await snap(browser, serve({"/": WATCHED}))
+
+    assert page.axe_violations is not None
+    assert page.focus_checks is not None
+    assert "/axe-seen" in requested
+
+
+async def test_without_the_accessibility_need_axe_never_reaches_the_page(
+    browser: PlaywrightBrowser, serve: Serve, requested: list[str]
+) -> None:
+    session = await browser.open_context(collect=frozenset({Need.DOM, Need.HEADERS}))
+    try:
+        page = await browser.snapshot(session, serve({"/": WATCHED}))
+    finally:
+        await browser.close_context(session)
+
+    assert page.axe_violations is None
+    assert page.focus_checks is None
+    assert "/axe-seen" not in requested
+    assert page.tap_targets is not None  # the rest is collected as before
+
+
+async def test_an_audit_without_the_accessibility_category_skips_the_scan(
+    browser: PlaywrightBrowser, serve: Serve, requested: list[str]
+) -> None:
+    result = await judged(browser, serve({"/": WATCHED}), "B", "B4")
+
+    assert result.status == "scored"
+    assert "/axe-seen" not in requested

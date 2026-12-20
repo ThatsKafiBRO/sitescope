@@ -11,6 +11,7 @@ from sitescope.core.models import (
     Viewport,
 )
 from sitescope.core.rules import registry
+from sitescope.core.rules.a5 import A5
 from sitescope.core.rules.b4 import B4
 from sitescope.core.rules.base import Need, RuleContext, Scope
 from sitescope.ports.browser import BrowserSession
@@ -150,9 +151,13 @@ class ViewportBrowser:
 
     def __init__(self) -> None:
         self.opened: list[Viewport] = []
+        self.collect: frozenset[Need] | None = None
 
-    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
+    async def open_context(
+        self, viewport: Viewport = "mobile", collect: frozenset[Need] | None = None
+    ) -> BrowserSession:
         self.opened.append(viewport)
+        self.collect = collect
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
@@ -183,6 +188,27 @@ async def test_the_chosen_viewport_reaches_the_browser_and_the_mobile_rule() -> 
     assert browser.opened == ["desktop"]
     [result] = audit.pages[0].results
     assert "Masaüstü görünümünde" in result.explanation
+
+
+@pytest.mark.parametrize(("category", "scanned"), [("A", True), ("B", False)])
+async def test_the_browser_is_told_what_the_selected_rules_read(
+    category: Category, scanned: bool
+) -> None:
+    registry.register(A5)  # reads the accessibility scan
+    registry.register(B4)  # reads the document only
+    browser = ViewportBrowser()
+
+    await audit_site(
+        HOME,
+        [category],
+        browser=browser,
+        http=FakeHttp({}),
+        max_pages=1,
+        max_text_bytes=1000,
+    )
+
+    assert browser.collect is not None
+    assert (Need.AXE in browser.collect) is scanned
 
 
 class ChangedMenuBrowser(ViewportBrowser):

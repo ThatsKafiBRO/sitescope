@@ -20,7 +20,7 @@ Scope narrows collection, because every rule declares the data it needs:
 
 | Category left out | Work skipped |
 |---|---|
-| Accessibility | the axe results |
+| Accessibility | running axe on the pages, and the focus walk |
 | SEO | reading the sitemap and the link check |
 | Performance | the PageSpeed calls |
 """
@@ -224,7 +224,7 @@ async def audit_site(
         else None
     )
 
-    session = await browser.open_context(viewport)
+    session = await browser.open_context(viewport, needs)
     try:
         start = None
         if crawl.robots_allows(robots_txt, site.start_url):
@@ -393,8 +393,8 @@ async def _open(
         if start:
             raise AuditFailed(_START_PAGE_FAILED) from error
         return None
-    # shortcut: the Browser port takes no needs, so the adapter still collects these and
-    # they are dropped here; pass the needs down once the port accepts them.
+    # The browser was told the needs and leaves out the accessibility scan on its own;
+    # what it collects all the same is dropped here.
     unneeded = {field: None for field, need in _NEEDED_FOR.items() if need not in needs}
     return page.model_copy(update=unneeded)
 
