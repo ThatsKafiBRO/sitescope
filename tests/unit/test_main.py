@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
+from sitescope.adapters.http.probes import MISSING_PATH
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.app.rate_limit import SiteRateLimit
 from sitescope.config import Settings
@@ -13,6 +14,7 @@ from sitescope.core.models import AuditRequest, PageSnapshot
 from sitescope.core.profile import load_profile
 from sitescope.main import AuditLine, build_app
 from sitescope.ports.browser import BrowserSession
+from sitescope.ports.http import HttpText
 from sitescope.web.events import AuditEvents
 
 SNAPSHOTS = Path(__file__).parents[1] / "fixtures" / "snapshots"
@@ -122,3 +124,67 @@ async def test_the_line_skips_the_pages_left_when_the_time_limit_passes() -> Non
     assert "Süre sınırı doldu" in str(skipped[-1])
     # Stored under the account that asked, so it is still theirs after a restart.
     assert await storage.audits_of("u1") == [audit_id]
+
+
+async def valid_certificate(url: str) -> bool | None:
+    return True
+
+
+def test_an_audit_started_from_the_web_runs_the_site_probes_and_the_link_check() -> (
+    None
+):
+    not_found = f"http://good.test{MISSING_PATH}"
+    storage = MemoryStorage()
+    app = build_app(
+        Settings(_env_file=None),
+        browser=FakeBrowser(SNAPSHOTS),
+        http=FakeHttp(
+            {
+                "http://good.test/": HttpText(
+                    final_url="https://good.test/",
+                    status=200,
+                    redirect_chain=["http://good.test/"],
+                    headers={},
+                    text="",
+                ),
+                not_found: HttpText(
+                    final_url=not_found,
+                    status=404,
+                    redirect_chain=[],
+                    headers={},
+                    text='<h1>Sayfa bulunamadı</h1><a href="/">Ana sayfa</a>',
+                ),
+                "http://good.test/gizlilik.html": HttpText(
+                    final_url="http://good.test/gizlilik.html",
+                    status=200,
+                    redirect_chain=[],
+                    headers={},
+                    text="",
+                ),
+            }
+        ),
+        storage=storage,
+        certificate_valid=valid_certificate,
+    )
+    request = {
+        "url": "http://good.test",
+        "categories": ["B", "D", "E"],
+        "viewport": "mobile",
+    }
+
+    with TestClient(app) as client:
+        audit_id = client.post("/api/audits", json=request).json()["id"]
+        client.get(f"/api/audits/{audit_id}/events")  # ends when the audit does
+
+    result = asyncio.run(storage.get_audit(audit_id))
+    assert result is not None
+    ratios = {rule.rule_id: rule.ratio for rule in result.scorecard.rules}
+    assert ratios["D1"] == 1.0
+    assert ratios["E5"] == 1.0
+    explanations = {
+        data["rule_id"]: data["explanation"]
+        for name, data in app.state.events.log(audit_id)
+        if name == "rule"
+    }
+    # The links were probed: the rule counts them instead of "not measured".
+    assert "bağlantının 0 tanesi kırık" in explanations["B2"]

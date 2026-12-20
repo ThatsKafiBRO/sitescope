@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
+from sitescope.adapters.http.probes import CertificateCheck, check_links, run_probes
 from sitescope.adapters.storage import SqlStorage
 from sitescope.app.jobs import JobManager
 from sitescope.app.pipeline import (
@@ -111,6 +112,10 @@ def _versions() -> dict[str, str]:
     return {"engine": version("sitescope"), "profile": "default"}
 
 
+async def _no_handshake(url: str) -> bool | None:
+    return None  # the certificate stays "not measured"
+
+
 @dataclass
 class AuditLine:
     """Audits started from the web: one at a time, progress published as events."""
@@ -124,6 +129,7 @@ class AuditLine:
     site_limit: SiteRateLimit
     time_limit_seconds: float | None = None
     clock: Callable[[], float] = time.monotonic
+    certificate_valid: CertificateCheck = _no_handshake
     jobs: JobManager = field(default_factory=JobManager)
 
     async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
@@ -190,6 +196,13 @@ class AuditLine:
             max_text_bytes=_MAX_HTML_BYTES,
             params=self.profile.params,
             on_page=on_page,
+            check_links=partial(check_links, self.http),
+            probe=partial(
+                run_probes,
+                self.http,
+                certificate_valid=self.certificate_valid,
+                max_bytes=_MAX_HTML_BYTES,
+            ),
             time_limit_seconds=self.time_limit_seconds,
             clock=self.clock,
         )
@@ -236,6 +249,7 @@ def build_app(
     http: Http | None = None,
     storage: Storage | None = None,
     site_limit: SiteRateLimit | None = None,
+    certificate_valid: CertificateCheck | None = None,
 ) -> FastAPI:
     """Build the web application; tests pass their fakes in place of the adapters."""
     settings = settings or Settings()
@@ -250,10 +264,13 @@ def build_app(
     if storage is None:
         storage = database = SqlStorage(settings.database_url)
         closing.append(database.close)
-    http = http or HttpxClient(
-        settings.page_timeout_seconds,
-        allow_private_hosts=settings.allow_private_hosts,
-    )
+    if http is None:
+        http = client = HttpxClient(
+            settings.page_timeout_seconds,
+            allow_private_hosts=settings.allow_private_hosts,
+        )
+        # The handshake is the adapter's own; a fake given by a test has none.
+        certificate_valid = certificate_valid or client.certificate_valid
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -271,6 +288,7 @@ def build_app(
         # Until accounts exist every request is an anonymous one.
         max_pages=settings.max_pages_anonymous,
         site_limit=site_limit or SiteRateLimit(storage),
+        certificate_valid=certificate_valid or _no_handshake,
         time_limit_seconds=audit_time_limit(
             settings.max_pages_anonymous,
             page_timeout=settings.page_timeout_seconds,

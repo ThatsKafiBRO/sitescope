@@ -37,6 +37,7 @@ from sitescope.core.models import (
     LinkCheck,
     PageSnapshot,
     PerfMetrics,
+    Probes,
     RuleResult,
     SiteSnapshot,
     Viewport,
@@ -88,6 +89,9 @@ class SiteAudit:
 OnPage = Callable[[PageOutcome], Awaitable[None]]
 # Probes the internal links of the collected pages; wired in the composition root.
 LinkChecker = Callable[[Sequence[PageSnapshot]], Awaitable[list[LinkCheck]]]
+
+# Probes the site once over plain HTTP, from its start address; wired there too.
+SiteProber = Callable[[str], Awaitable[Probes]]
 
 ViewportChoice = Literal["mobile", "desktop", "both"]
 
@@ -141,6 +145,7 @@ async def audit_site(
     viewport: Viewport = "mobile",
     perflab: PerfLab | None = None,
     check_links: LinkChecker | None = None,
+    probe: SiteProber | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> SiteAudit:
@@ -150,7 +155,8 @@ async def audit_site(
     the outcome; site rules run once after the last page. Only what the rules of the
     selected categories need is collected, as in the module table: ``perflab`` measures
     the planned pages in the chosen viewport and ``check_links`` probes the internal
-    links only when a selected rule reads them. ``max_text_bytes`` bounds robots.txt and
+    links and ``probe`` asks the site its three questions only when a selected rule
+    reads them. ``max_text_bytes`` bounds robots.txt and
     each sitemap. Once ``time_limit_seconds`` have passed no further page is opened.
     ValueError when the address is not plain http(s); AuditFailed as in the
     module table.
@@ -241,6 +247,8 @@ async def audit_site(
         snapshot = snapshot.model_copy(
             update={"link_checks": await check_links(collected)}
         )
+    if probe and Need.PROBES in needs:
+        snapshot = snapshot.model_copy(update={"probes": await probe(site.start_url)})
     return SiteAudit(
         plan=plan,
         snapshot=snapshot,
