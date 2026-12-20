@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from sitescope.adapters.storage import MemoryStorage, SqlStorage
 from sitescope.adapters.storage.tables import audit_pages, audits, metadata
+from sitescope.app.tasks.usage import AuditUsage, with_usage
 from sitescope.core.models import AuditResult
 from sitescope.ports.storage import Session, Storage, User
 
@@ -286,6 +287,31 @@ async def test_audit_scores_are_columns_and_pages_carry_their_findings(
             f.model_dump(mode="json") for f in result.findings if f.page_url == page.url
         ]
     assert any(page.findings for page in pages)
+
+
+async def test_the_ai_usage_of_an_audit_is_kept_in_columns(
+    sql_storage: SqlStorage, result: AuditResult
+) -> None:
+    usage = AuditUsage(
+        models=["gemini-x", "claude-y"],
+        calls=3,
+        input_tokens=1200,
+        output_tokens=340,
+        cost_usd=0.0125,
+    )
+    await sql_storage.save_audit("a1", None, with_usage(result, usage))
+    await sql_storage.save_audit("a2", None, result)
+
+    query = select(
+        audits.c.model, audits.c.input_tokens, audits.c.output_tokens, audits.c.cost
+    ).order_by(audits.c.id)
+    async with sql_storage.engine.connect() as conn:
+        stored = [tuple(row) for row in await conn.execute(query)]
+
+    assert stored == [
+        ("gemini-x, claude-y", 1200, 340, 0.0125),
+        (None, None, None, None),  # no AI call was made, so nothing is guessed
+    ]
 
 
 async def test_a_linked_audit_keeps_its_group_id_in_a_column(

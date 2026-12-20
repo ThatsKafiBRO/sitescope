@@ -33,6 +33,7 @@ from sitescope.core import crawl
 from sitescope.core.models import (
     AuditRequest,
     Category,
+    CollectionNote,
     CrawlPlan,
     LinkCheck,
     PageSnapshot,
@@ -56,6 +57,14 @@ _NO_PARAMS: Mapping[str, Mapping[str, JsonValue]] = {}
 _START_PAGE_FAILED = "Başlangıç sayfası açılamadı."
 _PAGE_SKIPPED = "Sayfa açılamadı; denetim dışında bırakıldı."
 _OUT_OF_TIME = "Süre sınırı doldu; sayfa denetim dışında bırakıldı."
+_NOTES: dict[CollectionNote, str] = {
+    "partial_load": (
+        "Sayfa süre sınırında tam yüklenmedi; o ana kadar toplanan veriyle puanlandı."
+    ),
+    "consent_not_dismissed": (
+        "Çerez onay penceresi kapatılamadı; sayfa pencere açıkken toplandı."
+    ),
+}
 
 # Snapshot fields that only the rules declaring the need read.
 _NEEDED_FOR = {
@@ -76,6 +85,8 @@ class PageOutcome:
     url: str
     results: list[RuleResult]
     skipped: str | None = None
+    # What went short while the page was collected, as shown to the user.
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -268,6 +279,7 @@ async def audit_site(
                         await _evaluate(rule, snapshot, page, params)
                         for rule in page_rules
                     ],
+                    notes=tuple(_NOTES[note] for note in page.notes),
                 )
             outcomes.append(outcome)
             if on_page:

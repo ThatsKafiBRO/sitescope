@@ -215,6 +215,11 @@ async def test_the_line_skips_the_pages_left_when_the_time_limit_passes() -> Non
     assert "Süre sınırı doldu" in str(skipped[-1])
     # Stored under the account that asked, so it is still theirs after a restart.
     assert await storage.audits_of("u1") == [audit_id]
+    # The reason is kept in the result, for the screens and reports that read it.
+    result = await storage.get_audit(audit_id)
+    assert result is not None
+    assert list(result.page_notes) == result.plan.pages[3:]
+    assert all("Süre sınırı doldu" in notes[0] for notes in result.page_notes.values())
 
 
 async def _finished(

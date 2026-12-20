@@ -65,6 +65,7 @@ class Gated(FakeBrowser):
     def __init__(self) -> None:
         super().__init__(FIXTURES / "snapshots")
         self.held: str | None = None
+        self.half_loaded: str | None = None
         self.reached = threading.Event()
         self.release = threading.Event()
 
@@ -72,7 +73,10 @@ class Gated(FakeBrowser):
         if url == self.held:
             self.reached.set()
             await asyncio.to_thread(self.release.wait, WAIT_SECONDS)
-        return await super().snapshot(session, url)
+        page = await super().snapshot(session, url)
+        if url == self.half_loaded:
+            return page.model_copy(update={"notes": ["partial_load"]})
+        return page
 
 
 class Relay:
@@ -245,6 +249,22 @@ def test_the_stream_carries_everything_the_page_draws(client: TestClient) -> Non
     # What a page that missed the stream reads instead.
     body = client.get(f"/api/audits/{audit_id}").json()
     assert body["status"] == "done" and body["result"]["plan"]["pages"] == PAGES
+
+
+def test_a_page_collected_before_it_finished_loading_is_marked_on_the_result(
+    client: TestClient, browser: Gated
+) -> None:
+    browser.half_loaded = PAGES[1]
+    audit_id = client.post("/api/audits", json=REQUEST).json()["id"]
+    client.get(f"/api/audits/{audit_id}/events")  # ends when the audit is done
+
+    notes = client.get(f"/api/audits/{audit_id}").json()["result"]["page_notes"]
+    page = client.get(f"/a/{audit_id}").text
+
+    assert list(notes) == [PAGES[1]]
+    assert "tam yüklenmedi" in notes[PAGES[1]][0]
+    row = page[page.index(f">{PAGES[1]}<") :]
+    assert notes[PAGES[1]][0] in row[: row.index("</tr>")]
 
 
 @pytest.mark.browser

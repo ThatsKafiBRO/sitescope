@@ -21,6 +21,7 @@ from sitescope.core.urlguard import normalize
 from sitescope.ports.storage import Session, User
 
 POOL_SIZE = 5  # no overflow on top, so this is the most connections ever open
+USAGE_KEY = "usage"  # the usage summary in AuditResult.ai_outputs
 
 
 async def _upsert(
@@ -79,6 +80,13 @@ class SqlStorage:
     ) -> None:
         card = result.scorecard
         by_category = {c.category.lower(): c.score for c in card.categories}
+        # The AI usage summary of the audit; absent when no AI step ran.
+        usage = result.ai_outputs.get(USAGE_KEY)
+        if not isinstance(usage, dict):
+            usage = {}
+        models = usage.get("models")
+        if not isinstance(models, list):
+            models = []
         values: dict[str, Any] = {
             "user_id": user_id,
             "group_id": result.request.group_id,
@@ -90,6 +98,10 @@ class SqlStorage:
             "max_score": card.max_score,
             **{f"score_{c}": by_category.get(c) for c in "abcde"},
             "result": result.model_dump(mode="json"),
+            "model": ", ".join(str(m) for m in models) or None,
+            "input_tokens": usage.get("input_tokens"),
+            "output_tokens": usage.get("output_tokens"),
+            "cost": usage.get("cost_usd"),
             "finished_at": datetime.now(UTC),
         }
         pages = [

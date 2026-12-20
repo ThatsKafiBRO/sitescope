@@ -52,12 +52,13 @@
       {% for url in result.plan.pages %}
       {% set page = page_scores.get(url) %}
       <tr class="border-b border-slate-200">
-        <th scope="row" class="break-all px-4 py-2 font-normal">{{ url }}</th>
+        {% set notes = result.page_notes.get(url, []) %}
+        <th scope="row" class="break-all px-4 py-2 font-normal">{{ url }}{% if page %}{% for note in notes %}<br><span class="text-sm"><strong>Not:</strong> {{ note }}</span>{% endfor %}{% endif %}</th>
         {% if page %}
         <td class="px-4 py-2">{{ page.score | number }} / {{ page.max_score | number }}</td>
         <td class="px-4 py-2"><a class="underline" href="/a/{{ audit_id }}/pages/{{ loop.index }}" aria-label="Ayrıntı: {{ url }}">Ayrıntı</a></td>
         {% else %}
-        <td class="px-4 py-2" colspan="2"><strong>Atlandı:</strong> {{ skipped_reason }}</td>
+        <td class="px-4 py-2" colspan="2"><strong>Atlandı:</strong> {{ notes[0] if notes else skipped_reason }}</td>
         {% endif %}
       </tr>
       {% endfor %}

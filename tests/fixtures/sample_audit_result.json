@@ -110,6 +110,11 @@
       "explanation": "2 sayfanın başlıkları benzersiz (oran 1.00)."
     }
   ],
+  "page_notes": {
+    "https://www.example.com/iletisim": [
+      "Sayfa süre sınırında tam yüklenmedi; o ana kadar toplanan veriyle puanlandı."
+    ]
+  },
   "ai_outputs": {},
   "versions": {
     "engine": "0.1.0",

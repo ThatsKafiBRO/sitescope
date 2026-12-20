@@ -127,7 +127,7 @@ _GUARD_ERRORS: dict[Reason, str] = {
 # address is written. The adapters check the resolved address on every request.
 _PUBLIC_IP = "1.1.1.1"
 
-# The result keeps no reason per page; an unopened page is the only way a planned page is left out.
+# For results stored before the reason was kept per page.
 _SKIPPED_REASON = "Sayfa açılamadı; denetim dışında bırakıldı."
 
 
