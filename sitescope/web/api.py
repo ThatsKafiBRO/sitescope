@@ -1,12 +1,14 @@
-"""JSON endpoints: start an audit, read its status and result, one page, delete,
-a site's history, delete the account, health.
+"""JSON endpoints: start an audit, read its status and result, one page, its
+report, delete, a site's history, delete the account, health.
 
 A result is open to whoever has its unguessable id. Deleting an audit and reading
 a site's history are for the account that started the audits; everyone else gets
 the 404 of an audit that does not exist, so the answer tells nothing.
 """
 
+import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -17,12 +19,15 @@ from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.auth import SESSION_COOKIE, current_user
 from sitescope.web.events import AuditEvents
 
+logger = logging.getLogger(__name__)
+
 _ACTIVE = ("queued", "running")
 _NOT_FINISHED = "Denetim henüz bitmedi."
 _SIGN_IN = "Önce giriş yapın."
 _BOTH_NEEDS_SIGN_IN = "İki görünüm birden için giriş yapmalısınız."
 _MODEL_NEEDS_SIGN_IN = "Model seçimi için giriş yapmalısınız."
 MODEL_NOT_OPEN = "Bu model seçeneği hesabınıza açık değil."
+_NO_REPORT = "Rapor şu anda üretilemiyor."
 
 ModelChoice = Literal["auto", "gemini", "claude"]
 
@@ -119,6 +124,14 @@ class Audits(Protocol):
 Admit = Callable[[User | None, str, str], Awaitable[None]]
 
 
+@dataclass(frozen=True)
+class Reports:
+    """The report writers; wired in the composition root."""
+
+    markdown: Callable[[AuditResult], str]
+    pdf: Callable[[AuditResult], Awaitable[bytes]]  # printed by the browser
+
+
 def add_api(
     app: FastAPI,
     audits: Audits,
@@ -126,9 +139,11 @@ def add_api(
     events: AuditEvents,
     admit: Admit | None = None,
     account_level: Callable[[User | None], AccessLevel | None] = _signed_in_level,
+    reports: Reports | None = None,
 ) -> None:
     """Add the JSON endpoints to the application. ``account_level`` tells which
-    models an account may choose; without it nobody is offered Claude."""
+    models an account may choose; without it nobody is offered Claude. The report
+    endpoints are added when ``reports`` is given."""
     # Audit id -> the account that started it in this process; None for a visitor.
     # An account's stored audits are read from the storage, so they stay its own
     # after a restart; this covers the audits that are not stored yet.
@@ -228,6 +243,43 @@ def add_api(
             max_score=page.max_score,
             findings=[f for f in result.findings if f.page_url == url],
         )
+
+    async def finished(audit_id: str) -> AuditResult:
+        result = (await view(audit_id)).result
+        if result is None:  # not finished
+            raise HTTPException(status_code=404)
+        return result
+
+    if reports is not None:
+        writers = reports
+
+        @app.get("/api/audits/{audit_id}/report.md")
+        async def report_markdown(audit_id: str) -> Response:
+            return Response(
+                writers.markdown(await finished(audit_id)),
+                media_type="text/markdown; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="sitescope-rapor.md"'
+                },
+            )
+
+        # shortcut: every request prints anew and takes a turn in the audits' line;
+        # keep the printed report or limit the requests if that line gets crowded.
+        @app.get("/api/audits/{audit_id}/report.pdf")
+        async def report_pdf(audit_id: str) -> Response:
+            result = await finished(audit_id)
+            try:
+                document = await writers.pdf(result)
+            except Exception as error:  # whatever stopped the browser
+                logger.error("the report was not printed: %s", type(error).__name__)
+                raise HTTPException(status_code=503, detail=_NO_REPORT) from error
+            return Response(
+                document,
+                media_type="application/pdf",
+                headers={
+                    "Content-Disposition": 'attachment; filename="sitescope-rapor.pdf"'
+                },
+            )
 
     @app.delete("/api/audits/{audit_id}", status_code=204)
     async def delete_audit(audit_id: str, request: Request) -> Response:

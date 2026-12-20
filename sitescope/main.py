@@ -21,6 +21,8 @@ from sitescope.adapters.llm.claude import ClaudeClient
 from sitescope.adapters.llm.fallback import select_client
 from sitescope.adapters.llm.gemini import GeminiClient
 from sitescope.adapters.llm.off import OffClient
+from sitescope.adapters.report import markdown as report_markdown
+from sitescope.adapters.report import pdf as report_pdf
 from sitescope.adapters.storage import SqlStorage
 from sitescope.app.cache import AuditCache, CacheKey
 from sitescope.app.jobs import Job, JobManager
@@ -56,7 +58,7 @@ from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
 from sitescope.ports.llm import LLMClient
 from sitescope.ports.storage import AccessLevel, Storage, User
-from sitescope.web.api import AuditStatus, ModelChoice, add_api
+from sitescope.web.api import AuditStatus, ModelChoice, Reports, add_api
 from sitescope.web.auth import current_user
 from sitescope.web.events import AuditEvents, add_events
 from sitescope.web.pages import AuditChoices, AuditForm, add_pages
@@ -634,7 +636,11 @@ def build_app(
     app.state.llm_for = llm_for
     # For the report endpoints: PDFs go through the same line as the audits.
     app.state.render_pdf = line.render_pdf
-    add_api(app, line, storage, events, admit, level_of)
+    reports = Reports(
+        markdown=report_markdown.render,
+        pdf=partial(report_pdf.render, print_pdf=line.render_pdf),
+    )
+    add_api(app, line, storage, events, admit, level_of, reports)
     add_events(app, events)
 
     async def start_from_form(choices: AuditChoices, request: Request) -> str:
