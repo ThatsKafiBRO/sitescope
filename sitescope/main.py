@@ -1,5 +1,6 @@
 """Composition root: the only module that chooses and wires adapters."""
 
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -8,13 +9,21 @@ from functools import partial
 from importlib.metadata import version
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.storage import SqlStorage
 from sitescope.app.jobs import JobManager
-from sitescope.app.pipeline import AuditFailed, PageOutcome, audit_site, run_rules
+from sitescope.app.pipeline import (
+    AuditFailed,
+    PageOutcome,
+    audit_site,
+    audit_time_limit,
+    run_rules,
+)
+from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
+from sitescope.app.rate_limit import SiteRateLimit
 from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
@@ -31,7 +40,7 @@ from sitescope.core.scoring import build_scorecard
 from sitescope.core.urlguard import normalize
 from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
-from sitescope.ports.storage import Storage
+from sitescope.ports.storage import Storage, User
 from sitescope.web.api import AuditStatus, add_api
 from sitescope.web.events import AuditEvents, add_events
 
@@ -112,6 +121,9 @@ class AuditLine:
     events: AuditEvents
     profile: Profile
     max_pages: int
+    site_limit: SiteRateLimit
+    time_limit_seconds: float | None = None
+    clock: Callable[[], float] = time.monotonic
     jobs: JobManager = field(default_factory=JobManager)
 
     async def start(self, request: AuditRequest) -> str:
@@ -148,6 +160,8 @@ class AuditLine:
     async def _audit(
         self, request: AuditRequest, publish: Callable[..., None]
     ) -> AuditResult:
+        # Before anything is fetched: a site crawled a moment ago is left alone.
+        await self.site_limit.start(normalize(request.url).host)
         publish("step", {"step": "collect"})
         number = 0
 
@@ -175,6 +189,8 @@ class AuditLine:
             max_text_bytes=_MAX_HTML_BYTES,
             params=self.profile.params,
             on_page=on_page,
+            time_limit_seconds=self.time_limit_seconds,
+            clock=self.clock,
         )
         for rule in audit.site_results:
             publish(
@@ -218,6 +234,7 @@ def build_app(
     browser: Browser | None = None,
     http: Http | None = None,
     storage: Storage | None = None,
+    site_limit: SiteRateLimit | None = None,
 ) -> FastAPI:
     """Build the web application; tests pass their fakes in place of the adapters."""
     settings = settings or Settings()
@@ -251,10 +268,32 @@ def build_app(
         profile=load_profile(),
         # Until accounts exist every request is an anonymous one.
         max_pages=settings.max_pages_anonymous,
+        site_limit=site_limit or SiteRateLimit(storage),
+        time_limit_seconds=audit_time_limit(
+            settings.max_pages_anonymous,
+            page_timeout=settings.page_timeout_seconds,
+            cap=settings.member_audit_timeout_seconds,
+        ),
     )
+    quotas = Quotas(
+        storage,
+        limits=QuotaLimits(
+            max_pages_anonymous=settings.max_pages_anonymous,
+            max_pages_member=settings.max_pages_member,
+        ),
+    )
+
+    async def admit(user: User | None, host: str, ip: str) -> None:
+        try:
+            await quotas.start(user, host, ip=ip)
+        except QuotaExceeded as error:
+            raise HTTPException(status_code=429, detail=str(error)) from error
+        except AuditFailed as error:  # the address of the account is not verified
+            raise HTTPException(status_code=403, detail=str(error)) from error
+
     app = FastAPI(title="SiteScope", lifespan=lifespan)
     app.state.settings = settings
     app.state.events = events
-    add_api(app, line, storage, events)
+    add_api(app, line, storage, events, admit)
     add_events(app, events)
     return app
