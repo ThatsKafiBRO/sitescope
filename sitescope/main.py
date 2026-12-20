@@ -22,6 +22,7 @@ from sitescope.adapters.llm.fallback import select_client
 from sitescope.adapters.llm.gemini import GeminiClient
 from sitescope.adapters.llm.off import OffClient
 from sitescope.adapters.mail import ConsoleMailer, SmtpMailer
+from sitescope.adapters.perflab.pagespeed import PageSpeedClient
 from sitescope.adapters.report import markdown as report_markdown
 from sitescope.adapters.report import pdf as report_pdf
 from sitescope.adapters.storage import SqlStorage
@@ -60,6 +61,7 @@ from sitescope.ports.browser import Browser, BrowserSession
 from sitescope.ports.http import Http
 from sitescope.ports.llm import LLMClient
 from sitescope.ports.mailer import Mailer
+from sitescope.ports.perflab import PerfLab
 from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.api import AuditStatus, ModelChoice, Reports, add_api
 from sitescope.web.auth import OAuthApp, add_auth, current_user
@@ -109,6 +111,7 @@ async def _collect(
     certificate_valid: CertificateCheck,
     llm: LLMClient,
     max_page_text_chars: int,
+    perflab: PerfLab | None = None,
     on_page: OnPage | None = None,
     on_rule: OnRule | None = None,
     time_limit_seconds: float | None = None,
@@ -127,6 +130,7 @@ async def _collect(
         on_page=on_page,
         on_rule=on_rule,
         viewport=request.viewport,
+        perflab=perflab,
         check_links=partial(check_links, http),
         probe=partial(
             run_probes,
@@ -233,6 +237,8 @@ class AuditLine:
     limits: Callable[[User | None, int | None], tuple[int, float]] | None = None
     clock: Callable[[], float] = time.monotonic
     certificate_valid: CertificateCheck = _no_handshake
+    # The timing service; without it the timing rules stay unmeasured.
+    perflab: PerfLab | None = None
     # The AI client of an account (None: a visitor); without it no audit has AI.
     # shortcut: the result cache does not tell an audit with AI from one without, so
     # within the hour either may answer the other; add the client to the cache key
@@ -449,6 +455,7 @@ class AuditLine:
             certificate_valid=self.certificate_valid,
             llm=llm,
             max_page_text_chars=self.max_page_text_chars,
+            perflab=self.perflab,
             on_page=on_page,
             on_rule=on_rule,
             time_limit_seconds=time_limit,
@@ -523,6 +530,12 @@ def build_llm(
     return client if isinstance(client, OffClient) else ValidatedClient(client)
 
 
+def build_perflab(settings: Settings) -> PerfLab | None:
+    """The PageSpeed client when a key is set; without one nothing is measured."""
+    key = settings.pagespeed_api_key.get_secret_value()
+    return PageSpeedClient(key, settings.pagespeed_timeout_seconds) if key else None
+
+
 async def audit_once(
     request: AuditRequest, max_pages: int, settings: Settings | None = None
 ) -> AuditResult:
@@ -552,6 +565,7 @@ async def audit_once(
             certificate_valid=http.certificate_valid,
             llm=(llm := build_llm(settings)),
             max_page_text_chars=settings.max_page_text_chars,
+            perflab=build_perflab(settings),
         )
     finally:
         await browser.close()
@@ -596,6 +610,7 @@ def build_app(
     site_limit: SiteRateLimit | None = None,
     certificate_valid: CertificateCheck | None = None,
     llm: LLMClient | None = None,
+    perflab: PerfLab | None = None,
 ) -> FastAPI:
     """Build the web application; tests pass their fakes in place of the adapters."""
     settings = settings or Settings()
@@ -672,6 +687,7 @@ def build_app(
         max_page_text_chars=settings.max_page_text_chars,
         site_limit=site_limit or SiteRateLimit(storage),
         certificate_valid=certificate_valid or _no_handshake,
+        perflab=perflab or build_perflab(settings),
         time_limit_seconds=audit_time_limit(
             settings.max_pages_anonymous,
             page_timeout=settings.page_timeout_seconds,

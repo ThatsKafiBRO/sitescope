@@ -20,7 +20,11 @@ class Settings(BaseSettings):
     llm: LLMMode = "off"
     gemini_api_key: SecretStr = SecretStr("")
     anthropic_api_key: SecretStr = SecretStr("")
+    # Without a key the timing rules (C1, C2) are not measured.
     pagespeed_api_key: SecretStr = SecretStr("")
+    # Not from the architecture document, which gives no limit for a PageSpeed call.
+    # TODO: set from the measured duration of live calls.
+    pagespeed_timeout_seconds: int = 60
     # The model the provider library's own examples name.
     # TODO: confirm it is on the project's free tier with the first live run.
     gemini_model: str = "gemini-3.8-flash"

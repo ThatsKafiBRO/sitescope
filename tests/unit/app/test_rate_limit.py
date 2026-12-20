@@ -22,7 +22,9 @@ from sitescope.core.models import (
     AuditResult,
     CrawlPlan,
     PageSnapshot,
+    PerfMetrics,
     SiteRef,
+    Viewport,
 )
 from sitescope.core.profile import load_profile
 from sitescope.core.rules import registry
@@ -215,6 +217,31 @@ async def test_pages_past_the_audit_time_limit_are_skipped_and_marked(
     assert [p.skipped is None for p in audit.pages] == [True, True, True, False, False]
     assert "Süre sınırı" in (audit.pages[-1].skipped or "")
     assert len(audit.snapshot.pages) == 3
+
+
+async def test_the_timing_service_does_not_use_up_the_audit_time_limit() -> None:
+    browser = SlowBrowser()
+
+    class SlowLab:
+        async def measure(
+            self, urls: list[str], viewport: Viewport
+        ) -> dict[str, PerfMetrics]:
+            browser.seconds += 1000
+            return {}
+
+    audit = await audit_site(
+        "http://multipage.test/",
+        ["C"],
+        browser=browser,
+        http=FakeHttp({}),
+        max_pages=3,
+        max_text_bytes=100_000,
+        perflab=SlowLab(),
+        time_limit_seconds=100,
+        clock=lambda: browser.seconds,
+    )
+
+    assert [page.skipped for page in audit.pages] == [None, None, None]
 
 
 async def test_a_network_error_is_tried_once_more() -> None:

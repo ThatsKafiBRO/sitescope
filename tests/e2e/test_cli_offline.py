@@ -43,6 +43,7 @@ def fake_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(main, "HttpxClient", SilentHttp)
     monkeypatch.setattr(RecordedBrowser, "closed", 0)
     monkeypatch.setenv("SITESCOPE_LLM", "off")
+    monkeypatch.setenv("SITESCOPE_PAGESPEED_API_KEY", "")
 
 
 def test_table_shows_the_total_every_rule_and_the_findings_with_evidence() -> None:
