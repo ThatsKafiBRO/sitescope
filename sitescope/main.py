@@ -33,6 +33,7 @@ from sitescope.app.pipeline import (
 )
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
+from sitescope.app.tasks.validation import ValidatedClient
 from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
@@ -385,7 +386,7 @@ def build_llm(settings: Settings, *, privileged: bool = False) -> LLMClient:
     if settings.llm == "off" or settings.llm == "mock":
         return OffClient()
     anthropic_key = settings.anthropic_api_key.get_secret_value()
-    return select_client(
+    client = select_client(
         settings.llm,
         privileged=privileged and bool(anthropic_key),  # no key, no Claude
         gemini=lambda: GeminiClient(
@@ -397,6 +398,8 @@ def build_llm(settings: Settings, *, privileged: bool = False) -> LLMClient:
             anthropic_key, settings.claude_model, settings.llm_timeout_seconds
         ),
     )
+    # Every call to a model goes out marked as untrusted and comes back validated.
+    return client if isinstance(client, OffClient) else ValidatedClient(client)
 
 
 async def audit_once(
