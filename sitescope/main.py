@@ -43,7 +43,7 @@ from sitescope.core.scoring import build_scorecard
 from sitescope.core.urlguard import normalize
 from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
-from sitescope.ports.storage import Storage, User
+from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.api import AuditStatus, add_api
 from sitescope.web.auth import current_user
 from sitescope.web.events import AuditEvents, add_events
@@ -133,6 +133,25 @@ def _result(
     return result, results
 
 
+def audit_limits(
+    settings: Settings, quotas: Quotas, user: User | None, asked: int | None
+) -> tuple[int, float]:
+    """Pages and seconds one audit of this account (None: a visitor) may take.
+
+    ``asked`` is the page count that was asked for. An account with access has no
+    page limit and no upper time limit; without a count it gets a member's pages.
+    """
+    limit = quotas.max_pages(user)
+    pages = asked or limit or settings.max_pages_member
+    if limit is not None:
+        pages = min(pages, limit)
+    return pages, audit_time_limit(
+        pages,
+        page_timeout=settings.page_timeout_seconds,
+        cap=None if limit is None else settings.member_audit_timeout_seconds,
+    )
+
+
 @dataclass
 class AuditLine:
     """Audits started from the web: one at a time, progress published as events."""
@@ -145,6 +164,9 @@ class AuditLine:
     max_pages: int
     site_limit: SiteRateLimit
     time_limit_seconds: float | None = None
+    # The pages and seconds of one audit, from the account and the page count asked
+    # for; without it every audit has the line's own two limits above.
+    limits: Callable[[User | None, int | None], tuple[int, float]] | None = None
     clock: Callable[[], float] = time.monotonic
     certificate_valid: CertificateCheck = _no_handshake
     jobs: JobManager = field(default_factory=JobManager)
@@ -166,15 +188,20 @@ class AuditLine:
         user_id: str | None = None,
         max_pages: int | None = None,
     ) -> str:
-        """``max_pages`` is the page count that was asked for; the line's own limit
-        still holds."""
+        """``max_pages`` is the page count that was asked for; the limit of the
+        account still holds."""
         audit_id = str(uuid.uuid4())
         self.events.publish(audit_id, "step", {"step": "queued"})
-        pages = min(max_pages or self.max_pages, self.max_pages)
+        time_limit = self.time_limit_seconds
+        if self.limits is None:
+            pages = min(max_pages or self.max_pages, self.max_pages)
+        else:
+            user = await self.storage.get_user(user_id) if user_id else None
+            pages, time_limit = self.limits(user, max_pages)
         # Before the job: its status changes are noted on this row.
         await self.storage.begin_audit(audit_id, user_id, request)
         await self.jobs.submit(
-            audit_id, partial(self._run, audit_id, request, user_id, pages)
+            audit_id, partial(self._run, audit_id, request, user_id, pages, time_limit)
         )
         return audit_id
 
@@ -193,7 +220,12 @@ class AuditLine:
         )
 
     async def _run(
-        self, audit_id: str, request: AuditRequest, user_id: str | None, max_pages: int
+        self,
+        audit_id: str,
+        request: AuditRequest,
+        user_id: str | None,
+        max_pages: int,
+        time_limit: float | None,
     ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
@@ -204,7 +236,9 @@ class AuditLine:
             )
             # A list kept for another start address of the site is not this audit's.
             previous = kept if kept and kept[0] == asked.start_url else None
-            result = await self._audit(request, publish, max_pages, previous)
+            result = await self._audit(
+                request, publish, max_pages, time_limit, previous
+            )
             publish("step", {"step": "save"})
             await self.storage.save_audit(audit_id, user_id, result)
             if user_id and kept is None:
@@ -226,6 +260,7 @@ class AuditLine:
         request: AuditRequest,
         publish: Callable[..., None],
         max_pages: int,
+        time_limit: float | None,
         previous: list[str] | None = None,
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
@@ -282,7 +317,7 @@ class AuditLine:
             profile=self.profile,
             certificate_valid=self.certificate_valid,
             on_page=on_page,
-            time_limit_seconds=self.time_limit_seconds,
+            time_limit_seconds=time_limit,
             clock=self.clock,
             previous=previous,
         )
@@ -382,6 +417,14 @@ def build_app(
         await storage.set_audit_status(job.id, job.status)
 
     events = AuditEvents()
+    quotas = Quotas(
+        storage,
+        allowlist=[email for email in settings.allowlist.split(",") if email.strip()],
+        limits=QuotaLimits(
+            max_pages_anonymous=settings.max_pages_anonymous,
+            max_pages_member=settings.max_pages_member,
+        ),
+    )
     line = AuditLine(
         jobs=JobManager(on_change=note_status),
         browser=browser,
@@ -389,7 +432,6 @@ def build_app(
         storage=storage,
         events=events,
         profile=load_profile(),
-        # Until accounts exist every request is an anonymous one.
         max_pages=settings.max_pages_anonymous,
         site_limit=site_limit or SiteRateLimit(storage),
         certificate_valid=certificate_valid or _no_handshake,
@@ -398,13 +440,7 @@ def build_app(
             page_timeout=settings.page_timeout_seconds,
             cap=settings.member_audit_timeout_seconds,
         ),
-    )
-    quotas = Quotas(
-        storage,
-        limits=QuotaLimits(
-            max_pages_anonymous=settings.max_pages_anonymous,
-            max_pages_member=settings.max_pages_member,
-        ),
+        limits=partial(audit_limits, settings, quotas),
     )
 
     async def admit(user: User | None, host: str, ip: str) -> None:
@@ -443,6 +479,10 @@ def build_app(
             choices.pages,
         )
 
+    def account_level(request: Request) -> AccessLevel | None:
+        level = quotas.level(current_user(request))
+        return None if level == "anonymous" else level
+
     def unfinished(audit_id: str) -> bool:
         status = line.status(audit_id)
         # Done without a stored result: the audit was deleted afterwards.
@@ -457,6 +497,7 @@ def build_app(
             max_pages_anonymous=settings.max_pages_anonymous,
             max_pages_member=settings.max_pages_member,
             allow_private_hosts=settings.allow_private_hosts,
+            account_level=account_level,
         ),
         unfinished=unfinished,
     )

@@ -2,20 +2,23 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
 from sitescope.adapters.http.probes import MISSING_PATH
 from sitescope.adapters.storage import MemoryStorage
+from sitescope.app.quotas import QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit
 from sitescope.config import Settings
 from sitescope.core.models import AuditRequest, AuditResult, Category, PageSnapshot
 from sitescope.core.profile import load_profile
-from sitescope.main import AuditLine, build_app
+from sitescope.main import AuditLine, audit_limits, build_app
 from sitescope.ports.browser import BrowserSession
 from sitescope.ports.http import HttpText
+from sitescope.ports.storage import User
 from sitescope.web.events import AuditEvents
 
 SNAPSHOTS = Path(__file__).parents[1] / "fixtures" / "snapshots"
@@ -388,6 +391,94 @@ def test_an_audit_from_the_form_counts_for_the_quota_and_stays_under_the_page_li
     assert [answer.status_code for answer in answers] == [303, 303, 303, 429]
     assert too_many.status_code == 422
     assert len(app.state.events._logs) == 3
+
+
+MEMBER = User(
+    id="u1", email="ada@example.test", display_name="Ada", email_verified=True
+)
+LISTED = User(
+    id="u2", email="Hoca@Example.test", display_name="Hoca", email_verified=True
+)
+
+
+def _sign_in(app: FastAPI, storage: MemoryStorage, user: User) -> None:
+    """Every request comes from this account, as the session guard would mark it."""
+    asyncio.run(storage.save_user(user))
+
+    def signed_in(inner: ASGIApp) -> ASGIApp:
+        async def marked(scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] == "http":
+                Request(scope).state.user = user
+            await inner(scope, receive, send)
+
+        return marked
+
+    app.add_middleware(signed_in)
+
+
+def test_an_account_on_the_allow_list_has_no_site_limit(tmp_path: Path) -> None:
+    storage = MemoryStorage()
+    app = build_app(
+        Settings(_env_file=None, allowlist="ekip@example.test, hoca@example.test"),
+        browser=FakeBrowser(tmp_path),
+        http=FakeHttp({}),
+        storage=storage,
+    )
+    _sign_in(app, storage, LISTED)
+
+    with TestClient(app) as client:
+        answers = [
+            client.post(
+                "/api/audits",
+                json={
+                    "url": f"https://site{number}.example.com",
+                    "categories": ["A"],
+                    "viewport": "mobile",
+                },
+            )
+            for number in range(4)
+        ]
+
+    # A standard member is refused at the third site of the day.
+    assert [answer.status_code for answer in answers] == [202] * 4
+
+
+def test_the_page_and_time_limits_of_an_audit_follow_the_account() -> None:
+    settings = Settings(_env_file=None)
+    quotas = Quotas(MemoryStorage(), allowlist=[LISTED.email])
+
+    assert audit_limits(settings, quotas, None, None) == (5, 75)
+    assert audit_limits(settings, quotas, None, 9) == (5, 75)
+    assert audit_limits(settings, quotas, MEMBER, None) == (15, 225)
+    assert audit_limits(settings, quotas, MEMBER, 3) == (3, 45)
+    # The longest member audit ends at the cap; an account with access has none.
+    wide = Quotas(MemoryStorage(), limits=QuotaLimits(max_pages_member=40))
+    assert audit_limits(settings, wide, MEMBER, None) == (40, 480)
+    assert audit_limits(settings, quotas, LISTED, 40) == (40, 600)
+    assert audit_limits(settings, quotas, LISTED, None) == (15, 225)
+
+
+def test_a_member_audits_more_pages_than_a_visitor_from_the_form() -> None:
+    storage = MemoryStorage()
+    app = build_app(
+        Settings(_env_file=None, max_pages_anonymous=2),
+        browser=FakeBrowser(SNAPSHOTS),
+        http=FakeHttp({}),
+        storage=storage,
+    )
+    _sign_in(app, storage, MEMBER)
+
+    with TestClient(app, follow_redirects=False) as client:
+        too_many = client.post("/", data={**FORM, "pages": "16"})
+        started = client.post("/", data={**FORM, "pages": "4"})
+        audit_id = started.headers["location"].removeprefix("/a/")
+        client.get(f"/api/audits/{audit_id}/events")  # ends when the audit does
+
+    assert too_many.status_code == 422
+    assert "Standart üyede en fazla 15" in too_many.text
+    stored = asyncio.run(storage.get_audit(audit_id))
+    assert stored is not None
+    assert len(stored.plan.pages) == 4
 
 
 class StuckBrowser(FakeBrowser):
