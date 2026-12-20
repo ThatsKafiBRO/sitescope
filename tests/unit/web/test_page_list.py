@@ -11,8 +11,7 @@ _SAMPLE = Path(__file__).parents[2] / "fixtures" / "sample_audit_result.json"
 _BASE = "https://www.example.com"
 
 
-@pytest.fixture
-def multipage_text() -> str:
+def _multipage_text(page_notes: dict[str, list[str]]) -> str:
     """The sample result widened to four planned pages; the last one was skipped."""
     sample = AuditResult.model_validate_json(_SAMPLE.read_text(encoding="utf-8"))
     paths = ["/", "/iletisim", "/hakkimizda", "/hizmetler"]
@@ -26,7 +25,9 @@ def multipage_text() -> str:
         }
     )
     plan = sample.plan.model_copy(update={"pages": [_BASE + path for path in paths]})
-    result = sample.model_copy(update={"plan": plan, "scorecard": card})
+    result = sample.model_copy(
+        update={"plan": plan, "scorecard": card, "page_notes": page_notes}
+    )
 
     async def load(audit_id: str) -> AuditResult | None:
         return result
@@ -34,6 +35,12 @@ def multipage_text() -> str:
     app = FastAPI()
     add_pages(app, load)
     return TestClient(app).get("/a/ornek").text
+
+
+@pytest.fixture
+def multipage_text() -> str:
+    """A result stored before the notes were kept."""
+    return _multipage_text({})
 
 
 def _row(text: str, url: str) -> str:
@@ -74,3 +81,23 @@ def test_skipped_page_is_marked_with_the_reason_and_has_no_score(
 
 def test_page_count_tells_audited_from_planned(multipage_text: str) -> None:
     assert "3 / 4 sayfa denetlendi" in multipage_text
+
+
+def test_page_skipped_at_the_time_limit_says_so() -> None:
+    reason = "Süre sınırı doldu; sayfa denetim dışında bırakıldı."
+
+    row = _row(_multipage_text({_BASE + "/hizmetler": [reason]}), _BASE + "/hizmetler")
+
+    assert "Atlandı" in row
+    assert reason in row
+    assert "Sayfa açılamadı" not in row
+
+
+def test_audited_page_shows_what_was_noted_while_it_was_collected() -> None:
+    note = "Sayfa süre sınırında tam yüklenmedi."
+
+    text = _multipage_text({_BASE + "/iletisim": [note]})
+
+    assert note in _row(text, _BASE + "/iletisim")
+    assert "12 / 15" in _row(text, _BASE + "/iletisim")
+    assert note not in _row(text, _BASE + "/")

@@ -129,6 +129,11 @@ def _result(
         scorecard=build_scorecard(results, profile, site.start_url),
         findings=[finding for result in results for finding in result.findings],
         explanations=_explanations(results),
+        page_notes={
+            page.url: [page.skipped] if page.skipped else list(page.notes)
+            for page in audit.pages
+            if page.skipped or page.notes
+        },
         versions=_versions(),
     )
     return result, results

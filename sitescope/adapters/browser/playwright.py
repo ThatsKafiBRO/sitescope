@@ -33,6 +33,7 @@ from sitescope.adapters.browser.retry import NetworkError, retried
 from sitescope.adapters.http.client import Resolver, resolve_host
 from sitescope.core.models import (
     AxeViolation,
+    CollectionNote,
     Cookie,
     PageSnapshot,
     PerfMetrics,
@@ -407,6 +408,7 @@ class PlaywrightBrowser:
         page.on("pageerror", lambda error: console.append(f"error: {error}"))
         response = None
         consent = "none"
+        cut_short = False
         try:
             # One limit for the whole visit; Playwright's own per-call limits are off.
             async with asyncio.timeout(self._timeout):
@@ -424,6 +426,7 @@ class PlaywrightBrowser:
             if response is None:
                 raise ConnectionError(f"no document came from {url}") from error
             session.partial_urls.append(url)
+            cut_short = True
             logger.warning("page collected before it finished loading: url=%s", url)
         if response is None:
             raise ConnectionError(f"no document came from {url}")
@@ -506,6 +509,11 @@ class PlaywrightBrowser:
                 url,
                 type(error).__name__,
             )
+        notes: list[CollectionNote] = []
+        if cut_short:
+            notes.append("partial_load")
+        if consent == "stuck":
+            notes.append("consent_not_dismissed")
         return PageSnapshot(
             url=url,
             final_url=response.url,
@@ -528,4 +536,5 @@ class PlaywrightBrowser:
                 *console[:_CONSOLE_LIMIT],
             ]
             or None,
+            notes=notes,
         )

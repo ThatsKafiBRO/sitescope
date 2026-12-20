@@ -8,6 +8,8 @@ Category = Literal["A", "B", "C", "D", "E"]
 Viewport = Literal["mobile", "desktop"]
 Severity = Literal["critical", "serious", "moderate", "minor"]
 RuleStatus = Literal["scored", "not_applicable", "error"]
+# What went short while a page was collected; the page is still scored.
+CollectionNote = Literal["partial_load", "consent_not_dismissed"]
 
 
 class Model(BaseModel):
@@ -75,6 +77,7 @@ class PageSnapshot(Model):
     resources: list[Resource] | None = None
     cookies: list[Cookie] | None = None
     console_errors: list[str] | None = None
+    notes: list[CollectionNote] = []
 
 
 class LinkCheck(Model):
@@ -189,5 +192,8 @@ class AuditResult(Model):
     findings: list[Finding]
     # Empty in results stored before the field existed.
     explanations: list[RuleExplanation] = []
+    # Keyed by page url: why a planned page was skipped, or what went short while
+    # it was collected. Empty in results stored before the field existed.
+    page_notes: dict[str, list[str]] = {}
     ai_outputs: dict[str, JsonValue] = {}  # keyed by AI task name
     versions: dict[str, str]  # engine, profile, prompt versions

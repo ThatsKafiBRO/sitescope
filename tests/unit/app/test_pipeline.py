@@ -211,3 +211,31 @@ async def test_a_previous_page_list_is_audited_again_after_the_menu_changed() ->
 
     assert await audit(None) == [HOME, "https://example.com/new"]
     assert await audit([HOME, ABOUT]) == [HOME, ABOUT]
+
+
+class HalfLoadedBrowser(ViewportBrowser):
+    """The page hit the time limit while loading, behind a consent dialog that stayed."""
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        return _page(url).model_copy(
+            update={"notes": ["partial_load", "consent_not_dismissed"]}
+        )
+
+
+async def test_what_the_browser_notes_about_a_page_is_kept_with_its_outcome() -> None:
+    registry.register(PageRule)
+
+    audit = await audit_site(
+        HOME,
+        ["A"],
+        browser=HalfLoadedBrowser(),
+        http=FakeHttp({}),
+        max_pages=1,
+        max_text_bytes=1000,
+    )
+
+    [page] = audit.pages
+    assert page.results and page.skipped is None
+    assert len(page.notes) == 2
+    assert "tam yüklenmedi" in page.notes[0]
+    assert "onay penceresi kapatılamadı" in page.notes[1]

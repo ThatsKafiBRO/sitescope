@@ -110,6 +110,7 @@ async def test_consent_dialog_that_stays_open_is_noted_on_the_snapshot(
     page = await snap(browser, fixture_sites["guarded"] + "/cerez-kapanmayan/")
 
     assert page.console_errors == [NOT_DISMISSED]
+    assert page.notes == ["consent_not_dismissed"]
     assert "<h1>Kapanmayan çerez penceresi</h1>" in page.html
 
 

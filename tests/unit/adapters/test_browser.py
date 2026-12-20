@@ -250,6 +250,8 @@ async def test_page_that_never_finishes_loading_is_kept_and_marked_partial(
     assert "<h1>Slow</h1>" in page.html
     assert session.partial_urls == [page.url]
     assert done.url not in session.partial_urls
+    assert page.notes == ["partial_load"]
+    assert done.notes == []
 
 
 @pytest.mark.browser

@@ -91,6 +91,7 @@ def test_page_snapshot_needs_only_plain_http_fields() -> None:
     assert page.resources is None
     assert page.cookies is None
     assert page.console_errors is None
+    assert page.notes == []
 
 
 def test_page_snapshot_rejects_missing_html() -> None:
@@ -134,3 +135,10 @@ def test_a_result_stored_without_explanations_still_loads() -> None:
     del stored["explanations"]
 
     assert AuditResult.model_validate(stored).explanations == []
+
+
+def test_a_result_stored_without_page_notes_still_loads() -> None:
+    stored = json.loads(SAMPLE.read_text(encoding="utf-8"))
+    assert set(stored.pop("page_notes")) <= set(stored["plan"]["pages"])
+
+    assert AuditResult.model_validate(stored).page_notes == {}
