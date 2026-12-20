@@ -42,7 +42,10 @@ rules:
       description_max: 160
   B2:  # crawlability, 5 items; the fifth is the broken internal link ratio
     weight: 6
-    params: {broken_links_full_ratio: 0.0, broken_links_zero_ratio: 0.1}
+    params:
+      broken_links_full_ratio: 0.0
+      broken_links_zero_ratio: 0.1
+      broken_status_from: 400  # a link answering with this status or above is broken
   B3:  # structured data, 4 items
     weight: 4
   B4:  # mobile friendliness; the third item is the tap target ratio
@@ -98,7 +101,34 @@ rules:
     params: {full_ratio: 1.0, zero_ratio: 0.4}
   E3:  # link texts
     weight: 3
-    params: {full_ratio: 1.0, zero_ratio: 0.7}
+    params:
+      full_ratio: 1.0
+      zero_ratio: 0.7
+      # A text fails when it is nothing but one of these; letter case, spaces
+      # and closing punctuation do not count.
+      vague_texts:
+        - tıklayın
+        - tıklayınız
+        - tıkla
+        - buraya tıklayın
+        - buraya
+        - burada
+        - buradan
+        - devamı
+        - devamını oku
+        - daha fazla
+        - daha fazlası
+        - detay
+        - detaylar
+        - bağlantı
+        - link
+        - click here
+        - click
+        - here
+        - read more
+        - learn more
+        - more
+        - details
   E4:  # language consistency (AI)
     weight: 3
     params: {errors_per_1000_words_full: 1, errors_per_1000_words_zero: 10}
