@@ -44,9 +44,7 @@ class _Held(FakeBrowser):
         return await super().snapshot(session, url)
 
 
-def _client(
-    browser: FakeBrowser | None = None, user: User | None = None
-) -> TestClient:
+def _client(browser: FakeBrowser | None = None, user: User | None = None) -> TestClient:
     storage = MemoryStorage()
     app = build_app(
         Settings(_env_file=None, allow_private_hosts=True),
