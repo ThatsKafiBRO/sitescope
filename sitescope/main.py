@@ -33,6 +33,7 @@ from sitescope.app.pipeline import (
 )
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
+from sitescope.app.tasks import fix_plan
 from sitescope.app.tasks.page_review import review_page
 from sitescope.app.tasks.validation import ValidatedClient
 from sitescope.config import Settings
@@ -337,7 +338,10 @@ class AuditLine:
                 kept = [r for r in outcome.results if r.rule_id[0] in wanted]
                 self._publish_page(publish, number, replace(outcome, results=kept))
             _publish_rules(publish, [r for r in site_results if r.rule_id[0] in wanted])
-            return cached.model_copy(update={"request": request})
+            # The plan was written for the stored scope; this request may be narrower.
+            return fix_plan.narrowed(cached, wanted).model_copy(
+                update={"request": request}
+            )
         publish("step", {"step": "collect"})
         number = 0
 
@@ -361,6 +365,8 @@ class AuditLine:
         )
         _publish_rules(publish, audit.site_results)
         result, results = _result(request, audit, self.profile)
+        # Last, from the final scores: one more call, bounded by the AI timeout.
+        result = await fix_plan.add_plan(llm, result, audit.snapshot.pages)
         self._plans[asked.start_url, max_pages] = tuple(audit.plan.pages)
         self._crawls[tuple(audit.plan.pages), request.viewport] = (
             audit.pages,
@@ -449,11 +455,12 @@ async def audit_once(
             http=http,
             profile=profile,
             certificate_valid=http.certificate_valid,
-            llm=build_llm(settings),
+            llm=(llm := build_llm(settings)),
         )
     finally:
         await browser.close()
-    return _result(request, audit, profile)[0]
+    result = _result(request, audit, profile)[0]
+    return await fix_plan.add_plan(llm, result, audit.snapshot.pages)
 
 
 def build_app(
