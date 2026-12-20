@@ -46,6 +46,7 @@ from sitescope.core.models import (
     AuditRequest,
     AuditResult,
     Category,
+    PageSnapshot,
     RuleExplanation,
     RuleResult,
     SiteRef,
@@ -54,7 +55,7 @@ from sitescope.core.models import (
 from sitescope.core.profile import Profile, load_profile
 from sitescope.core.scoring import build_scorecard
 from sitescope.core.urlguard import normalize
-from sitescope.ports.browser import Browser
+from sitescope.ports.browser import Browser, BrowserSession
 from sitescope.ports.http import Http
 from sitescope.ports.llm import LLMClient
 from sitescope.ports.storage import AccessLevel, Storage, User
@@ -187,6 +188,32 @@ def audit_limits(
 
 
 @dataclass
+class _TurnTaking:
+    """The browser of one audit in the line: before each page a shorter job that
+    waits is let through. ``waited`` is the time that took, by the line's clock."""
+
+    inner: Browser
+    give_way: Callable[[], Awaitable[None]]
+    clock: Callable[[], float]
+    waited: float = 0.0
+
+    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
+        return await self.inner.open_context(viewport)
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        before = self.clock()
+        await self.give_way()
+        self.waited += self.clock() - before
+        return await self.inner.snapshot(session, url)
+
+    async def close_context(self, session: BrowserSession) -> None:
+        await self.inner.close_context(session)
+
+    async def render_pdf(self, html: str) -> bytes:
+        return await self.inner.render_pdf(html)
+
+
+@dataclass
 class AuditLine:
     """Audits started from the web: one at a time, progress published as events."""
 
@@ -263,6 +290,7 @@ class AuditLine:
                 time_limit,
                 self.llm_for(user, model),
             ),
+            pages=pages,
         )
         return audit_id
 
@@ -408,10 +436,12 @@ class AuditLine:
         async def on_rule(result: RuleResult) -> None:
             _publish_rules(publish, [result])
 
+        # The time a shorter job took is not this audit's: its limit does not count it.
+        browser = _TurnTaking(self.browser, self.jobs.give_way, self.clock)
         audit = await _collect(
             request,
             max_pages,
-            browser=self.browser,
+            browser=browser,
             http=self.http,
             profile=self.profile,
             certificate_valid=self.certificate_valid,
@@ -420,7 +450,7 @@ class AuditLine:
             on_page=on_page,
             on_rule=on_rule,
             time_limit_seconds=time_limit,
-            clock=self.clock,
+            clock=lambda: self.clock() - browser.waited,
             previous=previous,
         )
         result, results = _result(request, audit, self.profile)
