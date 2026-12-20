@@ -10,6 +10,7 @@ from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.config import Settings
+from sitescope.core.rules import registry
 from sitescope.main import build_app
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -71,3 +72,17 @@ def test_shell_and_result_page_follow_the_content_policy() -> None:
     assert tree.css_first('header a[href="/"]') is not None
     # The band of a score is drawn with SVG attributes, never with a style.
     assert tree.css_first("svg rect[width$='%']") is not None
+
+
+def test_home_page_follows_the_content_policy_and_counts_the_real_rules() -> None:
+    registry.load_rules()
+    rules = len({rule.id for rule in registry.select()})
+
+    with _client() as client:
+        tree = _clean(client, "/")
+
+    text = " ".join(tree.css_first("main").text().split())
+    assert f"{rules} kuralla puanlar" in text
+    assert str(rules) in [span.text() for span in tree.css("main li > span")]
+    # The scope cards are real check boxes inside their labels.
+    assert len(tree.css('label input[name="categories"][type="checkbox"]')) == 5

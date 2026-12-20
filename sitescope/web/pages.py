@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from sitescope.core.models import AuditResult, Category, Model
+from sitescope.core.profile import TOTAL_WEIGHT
 from sitescope.core.rules import registry
 from sitescope.core.urlguard import Reason, check_address, normalize
 from sitescope.ports.storage import AccessLevel, User
@@ -228,6 +229,7 @@ def _open_choices(
 
 def _add_form(app: FastAPI, form: AuditForm) -> None:
     app.state.audit_form = True  # the header links to the home page
+    rule_count = len(_rule_names())
 
     def show(
         request: Request,
@@ -251,6 +253,9 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
             "viewport_names": viewports,
             "model_names": models,
             "page_limit": limit,
+            # The numbers the page tells about itself are read, not written in.
+            "rule_count": rule_count,
+            "total_weight": TOTAL_WEIGHT,
         }
         return _templates.TemplateResponse(
             request, "form.html", context, status_code=422 if errors else 200
