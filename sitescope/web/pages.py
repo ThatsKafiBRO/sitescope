@@ -45,22 +45,80 @@ def add_pages(app: FastAPI, load_result: ResultLoader) -> None:
     """Add the pages and their static files to the application."""
     app.mount("/static", StaticFiles(directory=_HERE / "static"), name="static")
 
-    @app.get("/a/{audit_id}", response_class=HTMLResponse)
-    async def result_page(request: Request, audit_id: str) -> HTMLResponse:
+    async def loaded(audit_id: str) -> AuditResult:
         result = await load_result(audit_id)
         if result is None:
             raise HTTPException(status_code=404)
-        return _templates.TemplateResponse(
+        return result
+
+    def render(
+        request: Request,
+        template: str,
+        audit_id: str,
+        result: AuditResult,
+        **extra: object,
+    ) -> HTMLResponse:
+        context = {
+            "result": result,
+            "audit_id": audit_id,
+            "category_names": _CATEGORY_NAMES,
+            "severity_names": _SEVERITY_NAMES,
+            **extra,
+        }
+        return _templates.TemplateResponse(request, template, context)
+
+    @app.get("/a/{audit_id}", response_class=HTMLResponse)
+    async def result_page(request: Request, audit_id: str) -> HTMLResponse:
+        result = await loaded(audit_id)
+        chosen = result.request.categories
+        partial = set(chosen) != set(_CATEGORY_NAMES)
+        return render(
             request,
             "result.html",
-            {
-                "result": result,
-                "audit_id": audit_id,
-                "page_scores": {page.url: page for page in result.scorecard.pages},
-                "skipped_reason": _SKIPPED_REASON,
-                "category_names": _CATEGORY_NAMES,
-                "severity_names": _SEVERITY_NAMES,
-            },
+            audit_id,
+            result,
+            page_scores={page.url: page for page in result.scorecard.pages},
+            skipped_reason=_SKIPPED_REASON,
+            # A partial audit names its scope instead of showing a site total.
+            scope=", ".join(_CATEGORY_NAMES[c] for c in chosen) if partial else None,
+        )
+
+    @app.get("/a/{audit_id}/categories/{category}", response_class=HTMLResponse)
+    async def category_page(
+        request: Request, audit_id: str, category: str
+    ) -> HTMLResponse:
+        result = await loaded(audit_id)
+        card = result.scorecard
+        score = next((c for c in card.categories if c.category == category), None)
+        if score is None:
+            raise HTTPException(status_code=404)
+        return render(
+            request,
+            "category.html",
+            audit_id,
+            result,
+            category=score,
+            rules=[r for r in card.rules if r.rule_id[0] == category],
+            findings=result.findings,
+        )
+
+    @app.get("/a/{audit_id}/pages/{number}", response_class=HTMLResponse)
+    async def page_page(request: Request, audit_id: str, number: int) -> HTMLResponse:
+        """number is the page's 1-based place in the crawl plan."""
+        result = await loaded(audit_id)
+        planned = result.plan.pages
+        url = planned[number - 1] if 1 <= number <= len(planned) else None
+        page = next((p for p in result.scorecard.pages if p.url == url), None)
+        if page is None:  # outside the plan, or planned but never audited
+            raise HTTPException(status_code=404)
+        return render(
+            request,
+            "page.html",
+            audit_id,
+            result,
+            page=page,
+            rules=result.scorecard.rules,
+            findings=[f for f in result.findings if f.page_url == url],
         )
 
 
