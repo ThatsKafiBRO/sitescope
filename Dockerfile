@@ -20,10 +20,13 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY sitescope sitescope
 COPY scripts scripts
+COPY alembic.ini alembic.ini
+COPY migrations migrations
 RUN uv sync --frozen --no-dev
 
 # The unprivileged user the base image ships for running browsers.
 USER pwuser
 
-# Cloud Run sets PORT; the shell form expands it and exec hands signals to uvicorn.
-CMD ["sh", "-c", "exec uvicorn sitescope.main:build_app --factory --host 0.0.0.0 --port \"$PORT\""]
+# The schema is migrated before the server starts; with a single instance no two
+# starts race. Cloud Run sets PORT; exec hands signals to uvicorn.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn sitescope.main:build_app --factory --host 0.0.0.0 --port \"$PORT\""]

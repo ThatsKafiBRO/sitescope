@@ -5,4 +5,6 @@
 !README.md
 !sitescope
 !scripts
+!alembic.ini
+!migrations
 **/__pycache__/
