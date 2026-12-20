@@ -1,78 +1,121 @@
 {% extends "base.html" %}
 {% block title %}{% if errors %}Hata: {% endif %}Site denetimi başlat – SiteScope{% endblock %}
+{% block width %}max-w-[960px]{% endblock %}
 {% macro error(field) %}
-{% if errors[field] %}<p id="{{ field }}-hata" class="mt-1 font-semibold"><strong>Hata:</strong> {{ errors[field] }}</p>{% endif %}
+{% if errors[field] %}<p id="{{ field }}-hata" class="field-error"><strong>Hata:</strong> {{ errors[field] }}</p>{% endif %}
 {% endmacro %}
 {% macro described(field, hint=none) -%}
 {% if errors[field] %} aria-invalid="true"{% endif %}
 {%- if errors[field] or hint %} aria-describedby="{% if errors[field] %}{{ field }}-hata{% endif %}{% if errors[field] and hint %} {% endif %}{% if hint %}{{ hint }}{% endif %}"{% endif %}
 {%- endmacro %}
+{% set category_notes = {
+  "A": "Alt metin, kontrast, klavye",
+  "B": "Başlık, açıklama, mobil uyum",
+  "C": "Yüklenme hızı, görseller",
+  "D": "HTTPS, başlıklar, çerezler",
+  "E": "Okunabilirlik, yapay zekâ ile",
+} %}
 {% block content %}
-<h1 class="text-3xl font-bold">Site denetimi başlat</h1>
-<p class="mt-2 text-slate-700">Adresi yazın, neyin denetleneceğini seçin.</p>
+<div class="flex flex-col items-center gap-3 pt-5 text-center">
+  <h1 class="max-w-[640px] text-3xl leading-tight font-bold sm:text-[40px]">Sitenizi beş başlıkta denetleyin</h1>
+  <p class="max-w-[560px] text-[17px] leading-relaxed text-slate-600">Adresi yazın; SiteScope sayfalarınızı gerçek bir tarayıcıda açar, {{ rule_count }} kuralla puanlar ve neyi düzeltmeniz gerektiğini sırasıyla söyler.</p>
+</div>
 
 {% if errors %}
-<div role="alert" class="mt-6 rounded border border-slate-400 bg-white p-4">
-  <h2 class="text-lg font-semibold">Form gönderilemedi</h2>
-  <ul class="mt-2">
+<div role="alert" class="notice notice-error mt-8">
+  <h2 class="text-base font-bold">✕ Form gönderilemedi</h2>
+  <ul class="mt-1">
     {% for field, message in errors.items() %}
-    <li><a class="underline" href="#{{ field if field in ('url', 'pages', 'model') else field ~ '-grup' }}">{{ message }}</a></li>
+    <li><a class="inline-flex min-h-11 items-center underline" href="#{{ field if field in ('url', 'pages', 'model') else field ~ '-grup' }}">{{ message }}</a></li>
     {% endfor %}
   </ul>
 </div>
 {% endif %}
 
 {# The browser checks the same things early; the server check is the one that counts. #}
-<form method="post" action="/" class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
-  <div>
-    <label for="url" class="block font-semibold">Site adresi</label>
-    <input id="url" name="url" type="url" required autocomplete="url" placeholder="https://ornek.com"
-           value="{{ values.url }}" class="mt-1 block w-full rounded border border-slate-400 px-3 py-2"{{ described('url') }}>
+<form method="post" action="/" class="card mt-8 flex flex-col gap-6 p-7">
+  <div class="flex flex-col gap-2">
+    <label for="url" class="label">Site adresi</label>
+    <div class="flex flex-wrap gap-2.5">
+      <input id="url" name="url" type="url" required autocomplete="url" placeholder="https://ornek.com"
+             value="{{ values.url }}" class="field min-h-[52px] min-w-0 flex-1 basis-72 px-4 text-[17px]"{{ described('url') }}>
+      <button type="submit" class="btn btn-primary min-h-[52px] px-6 text-base">Denetimi başlat</button>
+    </div>
+    <p class="hint">Yalnızca herkese açık sayfalar denetlenir.</p>
     {{ error('url') }}
   </div>
 
-  <fieldset id="categories-grup" tabindex="-1" class="mt-6"{{ described('categories') }}>
-    <legend class="font-semibold">Kapsam</legend>
-    {% for key, name in category_names.items() %}
-    <div class="mt-1">
-      <input id="kategori-{{ key }}" name="categories" type="checkbox" value="{{ key }}"{% if key in values.categories %} checked{% endif %}>
-      <label for="kategori-{{ key }}">{{ name }}</label>
+  <fieldset id="categories-grup" tabindex="-1"{{ described('categories') }}>
+    <legend class="label mb-2.5">Kapsam</legend>
+    <div class="flex flex-wrap gap-2.5">
+      {% for key, name in category_names.items() %}
+      <label for="kategori-{{ key }}" class="flex flex-1 basis-36 cursor-pointer flex-col gap-2 rounded-lg border-2 border-slate-300 bg-white p-3.5 transition-colors duration-150 motion-reduce:transition-none has-[:checked]:border-blue-700 has-[:checked]:bg-blue-50">
+        <input id="kategori-{{ key }}" name="categories" type="checkbox" value="{{ key }}"{% if key in values.categories %} checked{% endif %} class="size-[18px] accent-blue-700">
+        <span class="flex flex-col gap-0.5">
+          <span class="text-[15px] font-semibold">{{ name }}</span>
+          <span class="text-[13px] text-slate-600">{{ category_notes[key] }}</span>
+        </span>
+      </label>
+      {% endfor %}
     </div>
-    {% endfor %}
     {{ error('categories') }}
   </fieldset>
 
-  <fieldset id="viewport-grup" tabindex="-1" class="mt-6"{{ described('viewport') }}>
-    <legend class="font-semibold">Görünüm</legend>
-    {% for key, name in viewport_names.items() %}
-    <div class="mt-1">
-      <input id="gorunum-{{ key }}" name="viewport" type="radio" value="{{ key }}"{% if key == values.viewport %} checked{% endif %}>
-      <label for="gorunum-{{ key }}">{{ name }}</label>
+  <div class="flex flex-wrap gap-6">
+    <fieldset id="viewport-grup" tabindex="-1" class="min-w-0 flex-1 basis-64"{{ described('viewport') }}>
+      <legend class="label mb-2.5">Görünüm</legend>
+      <div class="flex rounded-lg bg-slate-200 p-1">
+        {% for key, name in viewport_names.items() %}
+        <label for="gorunum-{{ key }}" class="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md px-2 text-[15px] font-medium text-slate-700 has-[:checked]:bg-white has-[:checked]:font-semibold has-[:checked]:text-slate-900">
+          <input id="gorunum-{{ key }}" name="viewport" type="radio" value="{{ key }}"{% if key == values.viewport %} checked{% endif %} class="size-[18px] flex-none accent-blue-700">{{ name }}
+        </label>
+        {% endfor %}
+      </div>
+      {{ error('viewport') }}
+    </fieldset>
+
+    <div class="flex flex-1 basis-48 flex-col gap-2.5">
+      <label for="pages" class="label">Sayfa sayısı</label>
+      <input id="pages" name="pages" type="number" required min="1"{% if page_limit %} max="{{ page_limit }}"{% endif %}
+             value="{{ values.pages }}" class="field w-24 text-center text-[17px] font-semibold tabular-nums"{{ described('pages', 'pages-ipucu' if page_limit else none) }}>
+      {% if page_limit %}<p id="pages-ipucu" class="hint">En fazla {{ page_limit }} sayfa.</p>{% endif %}
+      {{ error('pages') }}
     </div>
-    {% endfor %}
-    {{ error('viewport') }}
-  </fieldset>
 
-  <div class="mt-6">
-    <label for="pages" class="block font-semibold">Sayfa sayısı</label>
-    <input id="pages" name="pages" type="number" required min="1"{% if page_limit %} max="{{ page_limit }}"{% endif %}
-           value="{{ values.pages }}" class="mt-1 block rounded border border-slate-400 px-3 py-2"{{ described('pages', 'pages-ipucu' if page_limit else none) }}>
-    {% if page_limit %}<p id="pages-ipucu" class="mt-1 text-sm text-slate-700">En fazla {{ page_limit }} sayfa.</p>{% endif %}
-    {{ error('pages') }}
+    {% if model_names %}
+    <div class="flex flex-1 basis-48 flex-col gap-2.5">
+      <label for="model" class="label">Model</label>
+      <select id="model" name="model" class="field"{{ described('model') }}>
+        {% for key, name in model_names.items() %}
+        <option value="{{ key }}"{% if key == values.model %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      {{ error('model') }}
+    </div>
+    {% endif %}
   </div>
-
-  {% if model_names %}
-  <div class="mt-6">
-    <label for="model" class="block font-semibold">Model</label>
-    <select id="model" name="model" class="mt-1 block rounded border border-slate-400 bg-white px-3 py-2"{{ described('model') }}>
-      {% for key, name in model_names.items() %}
-      <option value="{{ key }}"{% if key == values.model %} selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
-    {{ error('model') }}
-  </div>
-  {% endif %}
-
-  <button type="submit" class="mt-6 rounded border border-slate-400 bg-slate-100 px-4 py-2 font-semibold">Denetimi başlat</button>
 </form>
+
+<ul class="mt-8 flex flex-wrap gap-3.5">
+  <li class="card flex flex-1 basis-48 flex-col gap-1 p-5"><span class="text-3xl font-bold tabular-nums">{{ category_names | length }}</span><span class="hint">kategori: erişilebilirlik, SEO, performans, güvenlik, içerik</span></li>
+  <li class="card flex flex-1 basis-48 flex-col gap-1 p-5"><span class="text-3xl font-bold tabular-nums">{{ rule_count }}</span><span class="hint">kural; her birinin puanı nasıl hesaplandığı açıkça yazılır</span></li>
+  <li class="card flex flex-1 basis-48 flex-col gap-1 p-5"><span class="text-3xl font-bold tabular-nums">{{ total_weight }}</span><span class="hint">puanlık kart ve öncelik sırasına göre düzeltme planı</span></li>
+</ul>
+
+<section aria-labelledby="nasil" class="mt-8">
+  <h2 id="nasil" class="text-xl font-bold">Nasıl çalışır</h2>
+  <ol class="mt-3.5 flex flex-wrap gap-3.5">
+    {% for title, text in [
+      ("Sayfalar bulunur", "Site haritası ve menü bağlantılarından denetlenecek sayfalar seçilir; robots.txt'e uyulur."),
+      ("Tarayıcıda açılır", "Her sayfa gerçek bir tarayıcıda yüklenir; sonuçlar geldikçe ekranda canlı görünür."),
+      ("Puan ve plan gelir", "Puan kartı, bulgular ve en çok puan kazandıracak düzeltmeler; PDF olarak da indirilir."),
+    ] %}
+    <li class="flex flex-1 basis-56 flex-col gap-2">
+      <span aria-hidden="true" class="flex size-8 items-center justify-center rounded-full bg-slate-900 font-bold text-white">{{ loop.index }}</span>
+      <h3 class="text-base font-bold">{{ title }}</h3>
+      <p class="text-sm leading-relaxed text-slate-600">{{ text }}</p>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
 {% endblock %}

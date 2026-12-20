@@ -27,7 +27,9 @@ for (const form of document.querySelectorAll("form[data-api]")) {
     }
     // Only the server's own wording is shown; it never tells who has an account.
     const said = typeof detail === "string";
-    form.querySelector("[data-status]").textContent = ok
+    const status = form.querySelector("[data-status]");
+    status.dataset.state = ok ? "ok" : "error"; // picks the look of the box
+    status.textContent = ok
       ? (said ? detail : "Tamamlandı.")
       : "Hata: " + (said ? detail : "İstek tamamlanamadı. Bilgileri denetleyip yeniden deneyin.");
   });

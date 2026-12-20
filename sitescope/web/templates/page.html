@@ -1,29 +1,39 @@
 {% extends "base.html" %}
 {% from "_findings.html" import finding_list %}
+{% from "_ui.html" import bar %}
 {% block title %}Sayfa ayrıntısı – {{ result.site.host }} – SiteScope{% endblock %}
 {% block content %}
-<p><a class="underline" href="/a/{{ audit_id }}">← Puan kartı</a></p>
-<h1 class="mt-4 text-3xl font-bold">Sayfa ayrıntısı</h1>
-<p class="mt-2 break-all text-slate-700">{{ page.url }}</p>
-<p class="mt-4 text-4xl font-bold">{{ page.score | number }} / {{ page.max_score | number }}</p>
-<p class="mt-2 text-slate-700">Bu sayfada uygulanamayan kuralların ağırlığı en yüksek puandan düşülür.</p>
+<nav aria-label="Yol izi" class="trail"><a class="link inline-flex min-h-11 items-center" href="/a/{{ audit_id }}">Sonuç</a> <span aria-hidden="true">›</span> Sayfa ayrıntısı</nav>
+<h1 class="text-3xl leading-tight font-bold">Sayfa ayrıntısı</h1>
+<p class="mt-1.5 text-[15px] break-all text-slate-600">{{ page.url }}</p>
+<div class="card mt-6 flex max-w-sm flex-col gap-2.5 p-[18px]">
+  <p class="text-[26px] leading-tight font-bold tabular-nums">{{ page.score | number }} / {{ page.max_score | number }}</p>
+  {{ bar(page.score, page.max_score) }}
+  <p class="text-[13px] text-slate-600">Bu sayfada uygulanamayan kuralların ağırlığı en yüksek puandan düşülür.</p>
+</div>
 
-<section aria-labelledby="kural-baslik" class="mt-8">
-  <h2 id="kural-baslik" class="text-xl font-semibold">Kural sonuçları</h2>
-  <ul class="mt-3 space-y-4">
+<section aria-labelledby="kural-baslik" class="mt-6">
+  <h2 id="kural-baslik" class="text-xl font-bold">Kural sonuçları</h2>
+  <div class="card mt-3 divide-y divide-slate-200 overflow-hidden">
     {% for rule in rules %}
-    <li class="rounded-lg border border-slate-300 bg-white p-4">
-      <h3 class="text-lg font-semibold">
-        {{ rule.rule_id }}
-        <span class="font-normal text-slate-700">· {{ category_names[rule.rule_id[0]] }}</span>
-      </h3>
-      {% for item in explanations | selectattr("rule_id", "equalto", rule.rule_id) %}
-      <p class="mt-1 text-slate-700">{{ item.explanation }}</p>
-      {% endfor %}
-      {% set found = findings | selectattr("rule_id", "equalto", rule.rule_id) | list %}
-      {% if found %}{{ finding_list(found, severity_names) }}{% else %}<p class="mt-1">Bu sayfada bulgu yok.</p>{% endif %}
-    </li>
+    {% set found = findings | selectattr("rule_id", "equalto", rule.rule_id) | list %}
+    <details class="fold"{% if found %} open{% endif %}>
+      <summary>
+        <span class="w-7 font-mono text-sm text-slate-600">{{ rule.rule_id }}</span>
+        <h3 class="flex-1 basis-48 text-[15px] font-semibold">
+          {{ rule_names.get(rule.rule_id, rule.rule_id) }}
+          <span class="font-normal text-slate-600">· {{ category_names[rule.rule_id[0]] }}</span>
+        </h3>
+        {% if found %}<span class="badge badge-none">{{ found | length }} bulgu</span>{% endif %}
+      </summary>
+      <div class="flex flex-col gap-3.5 px-[18px] pt-4 pb-5 sm:pl-[58px]">
+        {% for item in explanations | selectattr("rule_id", "equalto", rule.rule_id) %}
+        <p class="text-sm leading-relaxed text-slate-700">{{ item.explanation }}</p>
+        {% endfor %}
+        {% if found %}{{ finding_list(found, severity_names) }}{% else %}<p class="text-sm">Bu sayfada bulgu yok.</p>{% endif %}
+      </div>
+    </details>
     {% endfor %}
-  </ul>
+  </div>
 </section>
 {% endblock %}

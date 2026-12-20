@@ -1,50 +1,60 @@
 {% extends "base.html" %}
 {% from "_account_forms.html" import answer, submit, script %}
 {% block title %}Hesap – SiteScope{% endblock %}
+{% block width %}max-w-[720px]{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-bold">Hesap</h1>
-<p class="mt-4"><span class="font-semibold">E-posta adresi:</span> {{ user.email }}</p>
-<p class="mt-1"><span class="font-semibold">Görünen ad:</span> {{ user.display_name }}</p>
-<p class="mt-1"><span class="font-semibold">Hesap türü:</span> {% if sites_left %}Standart üye{% else %}Erişimli hesap{% endif %}</p>
+<h1 class="text-3xl leading-tight font-bold">Hesap</h1>
+<div class="card mt-6 flex flex-col gap-1.5 p-6 text-[15px]">
+  <p class="break-words"><span class="font-semibold">E-posta adresi:</span> {{ user.email }}</p>
+  <p class="break-words"><span class="font-semibold">Görünen ad:</span> {{ user.display_name }}</p>
+  <p><span class="font-semibold">Hesap türü:</span> {% if sites_left %}Standart üye{% else %}Erişimli hesap{% endif %}</p>
+</div>
 
 {% if not user.email_verified %}
-<form data-api="/auth/verify/send" class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
-  <h2 class="text-xl font-semibold">E-posta adresiniz henüz doğrulanmadı</h2>
-  <p class="mt-2">Denetim başlatmak için adresinize gelen e-postadaki bağlantıyı açın.</p>
-  {{ submit("Doğrulama e-postasını yeniden gönder") }}
+<form data-api="/auth/verify/send" class="mt-6 rounded-xl border border-amber-700 bg-white p-6">
+  <h2 class="text-xl font-bold">⚠ E-posta adresiniz henüz doğrulanmadı</h2>
+  <p class="mt-2 text-[15px] text-slate-700">Denetim başlatmak için adresinize gelen e-postadaki bağlantıyı açın.</p>
+  {{ submit("Doğrulama e-postasını yeniden gönder", "btn-outline") }}
   {{ answer() }}
 </form>
 {% endif %}
 
-<h2 class="mt-8 text-xl font-semibold">Kalan kota</h2>
-{% if sites_left %}
-<ul class="mt-2">
-  <li>Bugün denetleyebileceğiniz yeni site: <strong>{{ sites_left.day }}</strong></li>
-  <li class="mt-1">Bu hafta denetleyebileceğiniz yeni site: <strong>{{ sites_left.week }}</strong></li>
-</ul>
-<p class="mt-2 text-sm text-slate-700">Aynı gün ya da hafta içinde denetlediğiniz bir siteyi yeniden denetlemek yeni site sayılmaz.</p>
-{% else %}
-<p class="mt-2">Site sınırı yok.</p>
-{% endif %}
+<section aria-labelledby="kota-baslik" class="card mt-6 p-6">
+  <h2 id="kota-baslik" class="text-xl font-bold">Kalan kota</h2>
+  {% if sites_left %}
+  <ul class="mt-3 flex flex-col gap-1.5 text-[15px]">
+    <li>Bugün denetleyebileceğiniz yeni site: <strong class="tabular-nums">{{ sites_left.day }}</strong></li>
+    <li>Bu hafta denetleyebileceğiniz yeni site: <strong class="tabular-nums">{{ sites_left.week }}</strong></li>
+  </ul>
+  <p class="hint mt-2">Aynı gün ya da hafta içinde denetlediğiniz bir siteyi yeniden denetlemek yeni site sayılmaz.</p>
+  {% else %}
+  <p class="mt-2 text-[15px]">Site sınırı yok.</p>
+  {% endif %}
+</section>
 
-<h2 class="mt-8 text-xl font-semibold">Oturum</h2>
-<form data-api="/auth/logout" data-next="/login">
-  <button type="submit" class="mt-2 rounded border border-slate-400 bg-slate-100 px-4 py-2 font-semibold">Çıkış yap</button>
-  {{ answer() }}
-</form>
+<section aria-labelledby="oturum-baslik" class="card mt-6 p-6">
+  <h2 id="oturum-baslik" class="text-xl font-bold">Oturum</h2>
+  <form data-api="/auth/logout" data-next="/login">
+    <button type="submit" class="btn btn-outline mt-3">Çıkış yap</button>
+    {{ answer() }}
+  </form>
+</section>
 
-<h2 class="mt-8 text-xl font-semibold">Hesabı sil</h2>
-<form data-api="/api/account" data-method="DELETE" data-next="/login" class="mt-2 rounded-lg border border-slate-300 bg-white p-6">
-  <p>Hesabınız ve bütün denetim sonuçlarınız silinir; bu işlem geri alınamaz. Süren bir denetiminiz varsa önce bitmesini bekleyin.</p>
-  <div class="mt-4">
-    {# No name: the box is checked by the browser and is not part of what is sent. #}
-    <input id="silme-onayi" type="checkbox" required>
-    <label for="silme-onayi">Hesabımı ve bütün denetimlerimi silmek istiyorum.</label>
-  </div>
-  {{ submit("Hesabımı sil") }}
-  {{ answer() }}
-</form>
+{# The danger zone: apart from the rest and marked by more than its colour. #}
+<section aria-labelledby="sil-baslik" class="mt-6 rounded-xl border-2 border-red-700 bg-white p-6">
+  <h2 id="sil-baslik" class="text-xl font-bold text-red-900">⚠ Hesabı sil</h2>
+  <form data-api="/api/account" data-method="DELETE" data-next="/login">
+    <p class="mt-2 text-[15px] text-slate-700">Hesabınız ve bütün denetim sonuçlarınız silinir; bu işlem geri alınamaz. Süren bir denetiminiz varsa önce bitmesini bekleyin.</p>
+    <div class="mt-4 flex min-h-11 items-center gap-2.5">
+      {# No name: the box is checked by the browser and is not part of what is sent. #}
+      <input id="silme-onayi" type="checkbox" required class="size-[18px] flex-none accent-red-700">
+      <label for="silme-onayi" class="text-[15px]">Hesabımı ve bütün denetimlerimi silmek istiyorum.</label>
+    </div>
+    {{ submit("Hesabımı sil", "btn-danger") }}
+    {{ answer() }}
+  </form>
+</section>
 
-<p class="mt-6">Hangi verinin saklandığını <a class="underline" href="/privacy">gizlilik sayfası</a> anlatır.</p>
+<p class="mt-6 text-[15px] text-slate-700">Hangi verinin saklandığını <a class="link" href="/privacy">gizlilik sayfası</a> anlatır.</p>
 {{ script() }}
 {% endblock %}
