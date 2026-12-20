@@ -7,7 +7,7 @@ import ssl
 from collections.abc import Awaitable, Callable
 from urllib.parse import urljoin, urlsplit
 
-import httpx
+import httpx2
 
 from sitescope.core.urlguard import check_address, normalize
 from sitescope.ports.http import HttpText
@@ -50,7 +50,7 @@ class HttpxClient:
     async def probe(self, urls: list[str]) -> dict[str, int]:
         limit = asyncio.Semaphore(self._probe_concurrency)
 
-        async def status(client: httpx.AsyncClient, url: str) -> int | None:
+        async def status(client: httpx2.AsyncClient, url: str) -> int | None:
             async with limit:
                 answer = await self._fetch(client, "HEAD", url, 0)
                 # Some servers refuse or mishandle HEAD, so a failure is confirmed with GET.
@@ -92,30 +92,30 @@ class HttpxClient:
             pass
         return None
 
-    def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
+    def _client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
             headers={"User-Agent": USER_AGENT},
             timeout=self._timeout,
             follow_redirects=False,
             # A proxy from the environment would connect somewhere the guard never saw.
             trust_env=False,
             # A reused connection would skip the certificate check for the next host on that IP.
-            limits=httpx.Limits(max_keepalive_connections=0),
+            limits=httpx2.Limits(max_keepalive_connections=0),
         )
 
     async def _fetch(
-        self, client: httpx.AsyncClient, method: str, url: str, max_bytes: int
+        self, client: httpx2.AsyncClient, method: str, url: str, max_bytes: int
     ) -> HttpText | None:
         """One request with its redirects, under one time limit; None when nothing usable came."""
         try:
-            # httpx timeouts are per read; this one also bounds a body that drips forever.
+            # httpx2 timeouts are per read; this one also bounds a body that drips forever.
             async with asyncio.timeout(self._timeout):
                 return await self._follow(client, method, url, max_bytes)
-        except (httpx.HTTPError, OSError, TimeoutError):
+        except (httpx2.HTTPError, OSError, TimeoutError):
             return None
 
     async def _follow(
-        self, client: httpx.AsyncClient, method: str, url: str, max_bytes: int
+        self, client: httpx2.AsyncClient, method: str, url: str, max_bytes: int
     ) -> HttpText | None:
         chain: list[str] = []
         # Redirects are followed by hand so that every hop is resolved and checked again.
@@ -150,26 +150,26 @@ class HttpxClient:
 
     async def _send(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
         method: str,
         url: str,
         host: str,
         netloc: str,
         ips: list[str],
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         """Open the response on the first checked IP that accepts a connection."""
-        error: httpx.HTTPError = httpx.ConnectError("no address")
+        error: httpx2.HTTPError = httpx2.ConnectError("no address")
         for ip in ips:
             request = client.build_request(
                 method,
                 # Connect to the checked IP, keep the name for the site and its certificate.
-                httpx.URL(url).copy_with(host=ip),
+                httpx2.URL(url).copy_with(host=ip),
                 headers={"Host": netloc},
                 extensions={"sni_hostname": host},
             )
             try:
                 return await client.send(request, stream=True)
-            except (httpx.ConnectError, httpx.ConnectTimeout) as failed:
+            except (httpx2.ConnectError, httpx2.ConnectTimeout) as failed:
                 error = failed
         raise error
 

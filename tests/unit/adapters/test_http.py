@@ -5,7 +5,7 @@ import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import httpx
+import httpx2
 import pytest
 import respx
 
@@ -144,7 +144,7 @@ async def test_get_text_stops_after_five_redirects() -> None:
 async def test_get_text_reads_no_more_than_max_bytes() -> None:
     read: list[int] = []
 
-    async def body() -> httpx._types.AsyncByteStream:  # type: ignore[misc]
+    async def body() -> httpx2._types.AsyncByteStream:  # type: ignore[misc]
         for _ in range(1000):
             read.append(1)
             yield b"x" * 1000
@@ -173,7 +173,7 @@ async def test_get_text_decodes_with_the_declared_charset() -> None:
 
 @respx.mock
 async def test_get_text_returns_none_when_the_site_does_not_answer() -> None:
-    respx.get(f"http://{PUBLIC_IP}/").mock(side_effect=httpx.ConnectError("refused"))
+    respx.get(f"http://{PUBLIC_IP}/").mock(side_effect=httpx2.ConnectError("refused"))
 
     assert await client().get_text("http://example.test/", max_bytes=100) is None
 
@@ -202,7 +202,7 @@ async def test_probe_maps_answering_addresses_to_status_codes() -> None:
     respx.head(f"http://{PUBLIC_IP}/no-head").respond(405)
     respx.get(f"http://{PUBLIC_IP}/no-head").respond(200)
     respx.route(url=f"http://{PUBLIC_IP}/down").mock(
-        side_effect=httpx.ConnectError("refused")
+        side_effect=httpx2.ConnectError("refused")
     )
     urls = [
         f"http://example.test/{path}"
@@ -224,13 +224,13 @@ async def test_probe_maps_answering_addresses_to_status_codes() -> None:
 async def test_probe_limits_concurrent_requests() -> None:
     running = peak = 0
 
-    async def handler(request: httpx.Request) -> httpx.Response:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
         nonlocal running, peak
         running += 1
         peak = max(peak, running)
         await asyncio.sleep(0)
         running -= 1
-        return httpx.Response(200)
+        return httpx2.Response(200)
 
     respx.head(host=PUBLIC_IP).mock(side_effect=handler)
     urls = [f"http://example.test/{n}" for n in range(10)]
