@@ -24,12 +24,16 @@ def test_flawed_site_scorecard(fixture_sites: dict[str, str]) -> None:
     card = audit.scorecard
     # The sample page has no form (A3) and sets no cookie (D3); no PageSpeed reading
     # is taken here (C1, C2), and mixed content (D4) is measured on HTTPS pages only.
+    # The AI is off unless the settings turn it on (E1, E2, E4).
     assert {r.rule_id for r in card.rules if r.status == "not_applicable"} == {
         "A3",
         "C1",
         "C2",
         "D3",
         "D4",
+        "E1",
+        "E2",
+        "E4",
     }
     scores = {r.rule_id: r.score for r in card.rules if r.status == "scored"}
     # A1: an image without a text alternative. A2: low contrast text.

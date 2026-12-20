@@ -1,0 +1,14 @@
+{
+  "reviews": [
+    {
+      "index": 0,
+      "adequate": true,
+      "suggestion": null
+    },
+    {
+      "index": 1,
+      "adequate": false,
+      "suggestion": "Atölyede üretilen el yapımı ahşap masa"
+    }
+  ]
+}

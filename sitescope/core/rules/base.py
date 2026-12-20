@@ -32,6 +32,9 @@ class RuleContext:
     site: SiteSnapshot
     page: PageSnapshot | None  # None for site-scoped rules
     params: Mapping[str, JsonValue]  # this rule's parameters from the profile
+    # This page's AI answers keyed by task name, asked before the rule runs; None
+    # or a missing task means there is no answer and its rules are not applicable.
+    ai: Mapping[str, JsonValue] | None = None
 
 
 class Rule(Protocol):

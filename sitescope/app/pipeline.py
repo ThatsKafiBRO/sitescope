@@ -8,6 +8,7 @@
 | robots.txt forbids every page | the audit stops with the explanation |
 | One rule raises | that rule is marked "error"; the others go on |
 | The audit time limit passes | the pages not yet opened are skipped and marked |
+| No AI answer for a page | its AI rules are not applicable; the others go on |
 
 Scope narrows collection, because every rule declares the data it needs:
 
@@ -104,6 +105,10 @@ LinkChecker = Callable[[Sequence[PageSnapshot]], Awaitable[list[LinkCheck]]]
 # Probes the site once over plain HTTP, from its start address; wired there too.
 SiteProber = Callable[[str], Awaitable[Probes]]
 
+# Asks the AI about one collected page: its answers keyed by task name, a task
+# without an answer left out. Wired in the composition root like the two above.
+PageReviewer = Callable[[PageSnapshot], Awaitable[Mapping[str, JsonValue]]]
+
 ViewportChoice = Literal["mobile", "desktop", "both"]
 
 
@@ -160,6 +165,7 @@ async def audit_site(
     perflab: PerfLab | None = None,
     check_links: LinkChecker | None = None,
     probe: SiteProber | None = None,
+    review: PageReviewer | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     previous: list[str] | None = None,
@@ -172,7 +178,9 @@ async def audit_site(
     the planned pages in the chosen viewport, which is also the screen the pages open
     in and what the mobile rule is told, and ``check_links`` probes the internal
     links and ``probe`` asks the site its three questions only when a selected rule
-    reads them. ``max_text_bytes`` bounds robots.txt and
+    reads them. ``review`` asks the AI about each collected page before its rules
+    run, again only when a selected rule reads the answers; they reach the rules in
+    the context. ``max_text_bytes`` bounds robots.txt and
     each sitemap. Once ``time_limit_seconds`` have passed no further page is opened.
     ``previous`` is the page list kept from the site's first audit; it is audited
     again instead of a newly discovered one.
@@ -273,10 +281,20 @@ async def audit_site(
                     robots_txt_found=robots_txt_found,
                     pagespeed=pagespeed,
                 )
+                # shortcut: asked page by page, two calls a page; group the pages into
+                # fewer calls when the AI step moves behind the site rules.
+                ai = None
+                # Out of time, the page keeps its code rules and asks no model.
+                if (
+                    review
+                    and Need.LLM in needs
+                    and not _out_of_time(time_limit_seconds, clock() - started)
+                ):
+                    ai = await _review(review, page)
                 outcome = PageOutcome(
                     url=url,
                     results=[
-                        await _evaluate(rule, snapshot, page, params)
+                        await _evaluate(rule, snapshot, page, params, ai)
                         for rule in page_rules
                     ],
                     notes=tuple(_NOTES[note] for note in page.notes),
@@ -372,15 +390,27 @@ async def run_rules(
     return results
 
 
+async def _review(
+    review: PageReviewer, page: PageSnapshot
+) -> Mapping[str, JsonValue] | None:
+    try:
+        return await review(page)
+    except Exception as exc:  # noqa: BLE001 - a failing AI step must not stop the audit
+        # The type only: the message may quote page text.
+        logger.error("AI review failed with %s: url=%s", type(exc).__name__, page.url)
+        return None
+
+
 async def _evaluate(
     rule: Rule,
     snapshot: SiteSnapshot,
     page: PageSnapshot | None,
     params: Mapping[str, Mapping[str, JsonValue]],
+    ai: Mapping[str, JsonValue] | None = None,
 ) -> RuleResult:
     try:
         return await rule.evaluate(
-            RuleContext(site=snapshot, page=page, params=params.get(rule.id, {}))
+            RuleContext(site=snapshot, page=page, params=params.get(rule.id, {}), ai=ai)
         )
     except Exception as exc:  # noqa: BLE001 - one broken rule must not stop the audit
         # Frames only: the exception message may quote page text.

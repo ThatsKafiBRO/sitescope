@@ -5,7 +5,8 @@ from typing import Literal
 from pydantic import Field
 
 from sitescope.app.tasks import load_prompt
-from sitescope.core.models import Model
+from sitescope.core.models import Model, PageSnapshot
+from sitescope.core.rules.e1 import visible_text
 from sitescope.ports.llm import LLMTask
 
 NAME = "content_review"
@@ -32,6 +33,12 @@ class ContentReviewOutput(Model):
     readability_score: int = Field(ge=0, le=3)
     problem_sentences: list[ProblemSentence]
     language_issues: list[LanguageIssue]
+
+
+def page_input(page: PageSnapshot) -> ContentReviewInput | None:
+    """What is sent for the page: the text the rules count too; None without text."""
+    text = visible_text(page.html)
+    return ContentReviewInput(url=page.url, text=text) if text else None
 
 
 def build_task(review_input: ContentReviewInput) -> LLMTask[ContentReviewOutput]:

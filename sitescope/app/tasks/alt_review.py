@@ -3,7 +3,8 @@
 from pydantic import Field
 
 from sitescope.app.tasks import load_prompt
-from sitescope.core.models import Model
+from sitescope.core.models import Model, PageSnapshot
+from sitescope.core.rules.e2 import described_images
 from sitescope.ports.llm import LLMTask
 
 NAME = "alt_review"
@@ -28,6 +29,16 @@ class AltVerdict(Model):
 
 class AltReviewOutput(Model):
     reviews: list[AltVerdict]
+
+
+def page_input(page: PageSnapshot) -> AltReviewInput:
+    """What is sent for the page: its text alternatives in the order the rule reads."""
+    return AltReviewInput(
+        images=[
+            ImageAlt(file_name=image.file_name, alt=image.alt, context=image.context)
+            for image in described_images(page.html)
+        ]
+    )
 
 
 def build_task(review_input: AltReviewInput) -> LLMTask[AltReviewOutput]:

@@ -51,6 +51,7 @@ class Case:
     site: dict[str, object] = field(default_factory=dict)  # other SiteSnapshot fields
     # profile thresholds with another value that must change this case's ratio
     thresholds: dict[str, JsonValue] = field(default_factory=dict)
+    ai: dict[str, JsonValue] | None = None  # the page's AI answers by task name
 
 
 CANONICAL = f'<head><link rel="canonical" href="{URL}"></head>'
@@ -229,10 +230,40 @@ CASES: dict[tuple[str, Scope], Case] = {
         ["Sürüm açıklayan 1 başlık", "0 başlık tam, 2 başlık ve üstü sıfır"],
         thresholds={"headers_zero": 4},
     ),
+    ("E1", "page"): Case(
+        [_page("<p>Kısa bir metin.</p>")],
+        ["AI okunabilirlik puanı 1", "0 sıfır, 3 tam puan"],
+        thresholds={"ai_score_full": 2, "ai_score_zero": 1},
+        ai={"content_review": {"readability_score": 1}},
+    ),
+    ("E2", "page"): Case(
+        [_page('<img src="/a.png" alt="Meşe masa"><img src="/b.png" alt="resim">')],
+        ["2 alternatif metinden 1 tanesinde", "%50", "%40 ve altı sıfır"],
+        thresholds={"zero_ratio": 0.2},
+        ai={
+            "alt_review": {
+                "reviews": [
+                    {"index": 0, "adequate": True},
+                    {"index": 1, "adequate": False},
+                ]
+            }
+        },
+    ),
     ("E3", "page"): Case(
         [_page(f'{LINKS}<a href="/x">Tıklayın</a>')],
         ["4 bağlantı ve düğme metninden 1 tanesinde", "%75", "%70 ve altı sıfır"],
         thresholds={"zero_ratio": 0.5},
+    ),
+    ("E4", "page"): Case(
+        [_page("<p>" + "masa " * 399 + "hta</p>")],
+        ["400 kelimede 1 yazım ya da dil hatası", "1.000 kelimede 2.5", "10 ve üstü"],
+        thresholds={
+            "errors_per_1000_words_full": 2,
+            "errors_per_1000_words_zero": 5,
+        },
+        ai={
+            "content_review": {"language_issues": [{"kind": "spelling", "text": "hta"}]}
+        },
     ),
     ("E5", "site"): Case(
         [_page('<a href="/iletisim">İletişim</a>')],
@@ -254,7 +285,9 @@ async def _evaluate(
     )
     params = {**load_profile().params[rule_id], **(overrides or {})}
     page = case.pages[0] if scope == "page" else None
-    return await rule.evaluate(RuleContext(site=site, page=page, params=params))
+    return await rule.evaluate(
+        RuleContext(site=site, page=page, params=params, ai=case.ai)
+    )
 
 
 def test_every_registered_rule_has_a_case() -> None:
@@ -283,12 +316,11 @@ async def test_explanation_shows_the_measured_value_the_threshold_and_the_ratio(
 
 def test_every_numeric_profile_threshold_is_exercised() -> None:
     """A threshold added to the profile needs a case that proves the rule reads it."""
-    code_rules = {rule_id for rule_id, _ in CASES}  # the AI rules have no code yet
     profile = {
         (rule_id, name)
         for rule_id, params in load_profile().params.items()
         for name, value in params.items()
-        if rule_id in code_rules and isinstance(value, int | float)
+        if isinstance(value, int | float)
     }
     exercised = {
         (rule_id, name)
@@ -304,6 +336,7 @@ def test_every_numeric_profile_threshold_is_exercised() -> None:
         ("C4", "full_ratio"),
         ("C5", "full_ratio"),
         ("D3", "full_ratio"),
+        ("E2", "full_ratio"),
         ("E3", "full_ratio"),
         ("B1", "title_max"),
         ("B1", "description_min"),
