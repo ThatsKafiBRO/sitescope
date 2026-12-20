@@ -11,6 +11,7 @@ from sitescope.core.models import (
     PerfMetrics,
     Resource,
     RuleResult,
+    ShownImage,
     SiteRef,
     SiteSnapshot,
 )
@@ -36,6 +37,7 @@ async def evaluate_perf(
     pagespeed: PerfMetrics | None = None,
     browser: PerfMetrics | None = None,
     resources: list[Resource] | None = None,
+    images: list[ShownImage] | None = None,
 ) -> RuleResult:
     """Run a rule on a page: its PageSpeed reading, browser timings and resources.
 
@@ -51,6 +53,7 @@ async def evaluate_perf(
         html="",
         perf=browser,
         resources=resources,
+        images=images,
     )
     site = SiteSnapshot(
         site=SiteRef(host="example.com", start_url=URL),

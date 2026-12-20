@@ -75,7 +75,10 @@ rules:
       requests_zero: 150
   C4:  # images
     weight: 3
-    params: {full_ratio: 1.0, zero_ratio: 0.3}
+    params:
+      full_ratio: 1.0
+      zero_ratio: 0.3
+      oversize_factor: 2  # natural width over this many times the shown width
   C5:  # caching and compression
     weight: 2
     params: {full_ratio: 1.0, zero_ratio: 0.5}

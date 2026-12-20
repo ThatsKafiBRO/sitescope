@@ -193,16 +193,23 @@ CASES: dict[tuple[str, Scope], Case] = {
         [
             _page(
                 resources=[
-                    resource("a.jpg", "image", content_type="image/jpeg"),
-                    *(
-                        resource(f"{n}.webp", "image", content_type="image/webp")
-                        for n in range(3)
-                    ),
-                ]
+                    resource(f"{n}.webp", "image", content_type="image/webp")
+                    for n in range(4)
+                ],
+                images=[
+                    {
+                        "url": f"{URL}{n}.webp",
+                        "natural_width": 500 if n == 0 else 200,
+                        "shown_width": 200,
+                        "below_first_screen": False,
+                        "lazy": False,
+                    }
+                    for n in range(4)
+                ],
             )
         ],
-        ["4 görselden 1 tanesinde", "%75", "%30 ve altı sıfır"],
-        thresholds={"zero_ratio": 0.5},
+        ["4 görselden 1 tanesinde", "%75", "%30 ve altı sıfır", "en çok 2 katı"],
+        thresholds={"zero_ratio": 0.5, "oversize_factor": 3},
     ),
     ("C5", "page"): Case(
         [
