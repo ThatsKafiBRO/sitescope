@@ -1,12 +1,14 @@
 """The live progress page: what the server gives it, and the page itself in a real Chromium."""
 
 import asyncio
+import itertools
 import json
 import socket
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ import sitescope.web
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
 from sitescope.adapters.storage import MemoryStorage
+from sitescope.app.rate_limit import SiteRateLimit
 from sitescope.config import Settings
 from sitescope.core.models import PageSnapshot
 from sitescope.main import build_app
@@ -138,8 +141,20 @@ def app(browser: Gated) -> FastAPI:
             f"{BASE}/sitemap.xml": _site_file("sitemap.xml"),
         }
     )
+    # The two views audit the same site one after the other; an hour passes on this
+    # clock between them, so the one crawl per site in ten minutes does not stop one.
+    hours = itertools.count()
     app = build_app(
-        Settings(_env_file=None), browser=browser, http=http, storage=storage
+        Settings(_env_file=None),
+        browser=browser,
+        http=http,
+        storage=storage,
+        site_limit=SiteRateLimit(
+            storage,
+            clock=lambda: (
+                datetime(2026, 1, 1, tzinfo=UTC) + timedelta(hours=next(hours))
+            ),
+        ),
     )
     add_pages(app, storage.get_audit)
 

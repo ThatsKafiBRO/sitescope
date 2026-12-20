@@ -1,5 +1,6 @@
 """Composition root: the only module that chooses and wires adapters."""
 
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -14,8 +15,15 @@ from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.storage import SqlStorage
 from sitescope.app.jobs import JobManager
-from sitescope.app.pipeline import AuditFailed, PageOutcome, audit_site, run_rules
+from sitescope.app.pipeline import (
+    AuditFailed,
+    PageOutcome,
+    audit_site,
+    audit_time_limit,
+    run_rules,
+)
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
+from sitescope.app.rate_limit import SiteRateLimit
 from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
@@ -113,6 +121,9 @@ class AuditLine:
     events: AuditEvents
     profile: Profile
     max_pages: int
+    site_limit: SiteRateLimit
+    time_limit_seconds: float | None = None
+    clock: Callable[[], float] = time.monotonic
     jobs: JobManager = field(default_factory=JobManager)
 
     async def start(self, request: AuditRequest) -> str:
@@ -149,6 +160,8 @@ class AuditLine:
     async def _audit(
         self, request: AuditRequest, publish: Callable[..., None]
     ) -> AuditResult:
+        # Before anything is fetched: a site crawled a moment ago is left alone.
+        await self.site_limit.start(normalize(request.url).host)
         publish("step", {"step": "collect"})
         number = 0
 
@@ -176,6 +189,8 @@ class AuditLine:
             max_text_bytes=_MAX_HTML_BYTES,
             params=self.profile.params,
             on_page=on_page,
+            time_limit_seconds=self.time_limit_seconds,
+            clock=self.clock,
         )
         for rule in audit.site_results:
             publish(
@@ -219,6 +234,7 @@ def build_app(
     browser: Browser | None = None,
     http: Http | None = None,
     storage: Storage | None = None,
+    site_limit: SiteRateLimit | None = None,
 ) -> FastAPI:
     """Build the web application; tests pass their fakes in place of the adapters."""
     settings = settings or Settings()
@@ -252,6 +268,12 @@ def build_app(
         profile=load_profile(),
         # Until accounts exist every request is an anonymous one.
         max_pages=settings.max_pages_anonymous,
+        site_limit=site_limit or SiteRateLimit(storage),
+        time_limit_seconds=audit_time_limit(
+            settings.max_pages_anonymous,
+            page_timeout=settings.page_timeout_seconds,
+            cap=settings.member_audit_timeout_seconds,
+        ),
     )
     quotas = Quotas(
         storage,
