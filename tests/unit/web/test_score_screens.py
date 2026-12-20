@@ -86,6 +86,38 @@ def test_category_detail_lists_its_rules_with_how_each_scored() -> None:
     assert "Content-Security-Policy" not in text
 
 
+def test_category_detail_shows_the_explanation_of_every_rule_result() -> None:
+    sample = _sample()
+    text = _client(sample).get("/a/ornek/categories/A").text
+
+    shown = [e for e in sample.explanations if e.rule_id[0] == "A"]
+    assert len(shown) == 4  # A1 and A3 on both pages
+    for explained in shown:
+        assert explained.explanation in text
+    assert "Sayfada form alanı yok." in text  # why A3 is not applicable
+    assert "4 başlıktan" not in text  # D2 belongs to another category
+    assert f"{_BASE}/iletisim</span>: 8 öğeden 2 tanesinde" in text  # which page
+
+
+def test_page_detail_shows_the_explanations_of_that_page_only() -> None:
+    text = _client(_sample()).get("/a/ornek/pages/2").text
+
+    assert "8 öğeden 2 tanesinde" in text
+    assert "4 öğeden 1 tanesinde" not in text  # the start page
+    assert "4 başlıktan 4&#39;ü var" in text  # D2 on this page
+    assert "başlıkları benzersiz" not in text  # the site part of B1
+
+
+def test_markup_inside_an_explanation_is_shown_as_text() -> None:
+    explained = _sample().explanations[0].model_copy(update={"explanation": _HOSTILE})
+    client = _client(_sample(explanations=[explained]))
+
+    for path in ["/a/ornek/categories/A", "/a/ornek/pages/1"]:
+        text = client.get(path).text
+        assert "<script" not in text
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in text
+
+
 def test_every_finding_is_shown_with_its_page_and_evidence() -> None:
     sample = _sample()
     client = _client(sample)

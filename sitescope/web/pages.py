@@ -376,6 +376,7 @@ def add_pages(
             category=score,
             rules=[r for r in card.rules if r.rule_id[0] == category],
             findings=result.findings,
+            explanations=result.explanations,
         )
 
     @app.get("/a/{audit_id}/pages/{number}", response_class=HTMLResponse)
@@ -395,6 +396,7 @@ def add_pages(
             page=page,
             rules=result.scorecard.rules,
             findings=[f for f in result.findings if f.page_url == url],
+            explanations=[e for e in result.explanations if e.page_url == url],
         )
 
 

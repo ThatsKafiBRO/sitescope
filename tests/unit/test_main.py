@@ -11,7 +11,7 @@ from sitescope.adapters.http.probes import MISSING_PATH
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.app.rate_limit import SiteRateLimit
 from sitescope.config import Settings
-from sitescope.core.models import AuditRequest, PageSnapshot
+from sitescope.core.models import AuditRequest, AuditResult, Category, PageSnapshot
 from sitescope.core.profile import load_profile
 from sitescope.main import AuditLine, build_app
 from sitescope.ports.browser import BrowserSession
@@ -178,9 +178,13 @@ async def test_the_line_skips_the_pages_left_when_the_time_limit_passes() -> Non
     assert await storage.audits_of("u1") == [audit_id]
 
 
-async def _audited(line: AuditLine, user_id: str | None) -> list[str]:
+async def _finished(
+    line: AuditLine, user_id: str | None, categories: list[Category]
+) -> AuditResult:
     audit_id = await line.start(
-        AuditRequest(url="http://multipage.test", categories=["A"], viewport="mobile"),
+        AuditRequest(
+            url="http://multipage.test", categories=categories, viewport="mobile"
+        ),
         user_id,
     )
     while (status := line.status(audit_id)) and status.status != "done":
@@ -188,7 +192,11 @@ async def _audited(line: AuditLine, user_id: str | None) -> list[str]:
         await asyncio.sleep(0)
     result = await line.storage.get_audit(audit_id)
     assert result is not None
-    return result.plan.pages
+    return result
+
+
+async def _audited(line: AuditLine, user_id: str | None) -> list[str]:
+    return (await _finished(line, user_id, ["A"])).plan.pages
 
 
 def _line(storage: MemoryStorage) -> AuditLine:
@@ -201,6 +209,19 @@ def _line(storage: MemoryStorage) -> AuditLine:
         max_pages=5,
         site_limit=SiteRateLimit(storage),
     )
+
+
+async def test_the_stored_result_explains_every_rule_result() -> None:
+    result = await _finished(_line(MemoryStorage()), None, ["A", "B"])
+
+    explained = {(e.rule_id, e.page_url) for e in result.explanations}
+    # Page rules on each audited page, site rules once with no page.
+    assert {("A1", page) for page in result.plan.pages} <= explained
+    assert ("B2", None) in explained
+    assert {rule for rule, _ in explained} == {
+        r.rule_id for r in result.scorecard.rules
+    }
+    assert all(e.explanation for e in result.explanations)
 
 
 async def test_the_first_page_list_of_a_members_site_is_kept() -> None:

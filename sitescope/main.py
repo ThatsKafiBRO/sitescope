@@ -37,6 +37,7 @@ from sitescope.core.models import (
     CrawlPlan,
     PageSnapshot,
     Probes,
+    RuleExplanation,
     RuleResult,
     SiteRef,
     SiteSnapshot,
@@ -100,6 +101,7 @@ class Engine:
             plan=CrawlPlan(pages=[page.url]),
             scorecard=build_scorecard(results, self.profile),
             findings=[finding for result in results for finding in result.findings],
+            explanations=_explanations(results),
             versions=_versions(),
         )
 
@@ -119,6 +121,17 @@ class Engine:
 
 def _versions() -> dict[str, str]:
     return {"engine": version("sitescope"), "profile": "default"}
+
+
+def _explanations(results: list[RuleResult]) -> list[RuleExplanation]:
+    return [
+        RuleExplanation(
+            rule_id=result.rule_id,
+            page_url=result.page_url,
+            explanation=result.explanation,
+        )
+        for result in results
+    ]
 
 
 async def _no_handshake(url: str) -> bool | None:
@@ -307,6 +320,7 @@ class AuditLine:
             plan=audit.plan,
             scorecard=build_scorecard(results, self.profile, site.start_url),
             findings=[finding for result in results for finding in result.findings],
+            explanations=_explanations(results),
             versions=versions,
         )
         self._plans[asked.start_url, max_pages] = tuple(audit.plan.pages)

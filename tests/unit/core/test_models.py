@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -112,3 +113,24 @@ def test_sample_audit_result_loads_and_round_trips() -> None:
     assert len(result.scorecard.pages) == 2
     assert len(result.findings) >= 3
     assert AuditResult.model_validate_json(result.model_dump_json()) == result
+
+
+def test_sample_audit_result_explains_its_rule_results() -> None:
+    result = AuditResult.model_validate_json(SAMPLE.read_text(encoding="utf-8"))
+
+    explained = {(e.rule_id, e.page_url) for e in result.explanations}
+    # Page rules are explained once for each audited page, site rules once.
+    assert ("A1", "https://www.example.com/iletisim") in explained
+    assert ("B1", None) in explained
+    assert {rule for rule, _ in explained} == {
+        r.rule_id for r in result.scorecard.rules
+    }
+    assert {page for _, page in explained} <= {None, *result.plan.pages}
+    assert all(e.explanation.strip() for e in result.explanations)
+
+
+def test_a_result_stored_without_explanations_still_loads() -> None:
+    stored = json.loads(SAMPLE.read_text(encoding="utf-8"))
+    del stored["explanations"]
+
+    assert AuditResult.model_validate(stored).explanations == []
