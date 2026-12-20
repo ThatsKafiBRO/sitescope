@@ -1,0 +1,72 @@
+"""End to end: `sitescope audit` against the local sample sites, over real HTTP."""
+
+import pytest
+from typer.testing import CliRunner
+
+from sitescope.cli import app
+from sitescope.core.models import AuditResult
+
+# The sample sites live on 127.0.0.1, which the address guard refuses by default.
+LOCAL = {"SITESCOPE_ALLOW_PRIVATE_HOSTS": "true"}
+runner = CliRunner()
+
+
+def audit_json(url: str) -> AuditResult:
+    result = runner.invoke(app, ["audit", url, "--json"], env=LOCAL)
+    assert result.exit_code == 0, result.output
+    return AuditResult.model_validate_json(result.stdout)
+
+
+def test_flawed_site_gets_a_two_rule_scorecard_with_no_points(
+    fixture_sites: dict[str, str],
+) -> None:
+    audit = audit_json(fixture_sites["flawed"])
+
+    card = audit.scorecard
+    scores = {rule.rule_id: (rule.status, rule.score) for rule in card.rules}
+    # B1: long title, no description. D1: no redirect, no HSTS, no HTTPS to check.
+    assert scores == {"B1": ("scored", 0.0), "D1": ("scored", 0.0)}
+    assert (card.score, card.max_score) == (0.0, 11.0)
+    assert audit.plan.pages == [fixture_sites["flawed"] + "/"]
+    assert {finding.rule_id for finding in audit.findings} == {"B1", "D1"}
+
+
+def test_good_site_earns_b1_in_full_and_the_hsts_item_of_d1(
+    fixture_sites: dict[str, str],
+) -> None:
+    card = audit_json(fixture_sites["good"]).scorecard
+
+    scores = {rule.rule_id: rule.score for rule in card.rules}
+    # The local server speaks plain http only, so D1 keeps one item of three.
+    assert scores == {"B1": 5.0, "D1": pytest.approx(2.0)}
+    assert card.max_score == 11.0
+
+
+def test_scorecard_table_lists_both_rules_and_the_total(
+    fixture_sites: dict[str, str],
+) -> None:
+    result = runner.invoke(app, ["audit", fixture_sites["flawed"]], env=LOCAL)
+
+    assert result.exit_code == 0, result.output
+    assert "0.0 / 11.0" in result.stdout
+    assert "B1" in result.stdout and "D1" in result.stdout
+    assert "Strict-Transport-Security" in result.stdout  # findings carry evidence
+
+
+def test_address_that_is_not_http_is_rejected_before_any_request() -> None:
+    result = runner.invoke(app, ["audit", "ftp://example.com/"])
+
+    assert result.exit_code == 2
+    assert "Geçersiz adres" in result.stderr
+
+
+def test_refused_start_page_fails_the_audit(fixture_sites: dict[str, str]) -> None:
+    # Without the test setting the guard refuses the local address.
+    result = runner.invoke(
+        app,
+        ["audit", fixture_sites["good"]],
+        env={"SITESCOPE_ALLOW_PRIVATE_HOSTS": "false"},
+    )
+
+    assert result.exit_code == 1
+    assert "Başlangıç sayfası açılamadı" in result.stderr
