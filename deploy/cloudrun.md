@@ -97,13 +97,18 @@ Değişkenler betiğin başındadır; bölge (`REGION`, varsayılan `europe-west
 değiştirilebilir. Betik sırasıyla şunları yapar:
 
 1. Gerekli servisleri açar (Cloud Run, Cloud SQL Admin, Secret Manager, Cloud Build, Artifact Registry).
-2. Servis hesabını açar ve `roles/cloudsql.client` rolünü verir.
-3. Cloud SQL örneğini, veritabanını ve kullanıcısını oluşturur.
-4. Gizli değerleri Secret Manager'a yazar ve servis hesabına okuma yetkisi verir.
-5. İmajı depodaki `Dockerfile` ile Cloud Build'de derler ve Cloud Run'a yayınlar.
-6. Servis adresini yazar ve `/health`'i çağırır.
+2. Varsayılan Compute Engine servis hesabına (`<proje numarası>-compute@developer.gserviceaccount.com`)
+   `roles/run.builder` rolünü verir. Kaynak koddan yayın (`gcloud run deploy --source`) derlemeyi bu hesapla
+   yapar; rol yoksa derleme 403 ile reddedilir.
+3. Servis hesabını açar ve `roles/cloudsql.client` rolünü verir. Yeni açılan hesap IAM'de birkaç saniye sonra
+   görünür; o arada yetki verme "Service account … does not exist" hatasıyla döner. Betik bu yüzden yetki
+   vermeyi 10 saniye arayla en çok 6 kez dener.
+4. Cloud SQL örneğini, veritabanını ve kullanıcısını oluşturur.
+5. Gizli değerleri Secret Manager'a yazar ve servis hesabına okuma yetkisi verir.
+6. İmajı depodaki `Dockerfile` ile Cloud Build'de derler ve Cloud Run'a yayınlar.
+7. Servis adresini yazar ve `/health`'i çağırır.
 
-İlk dört adım bir kez çalışır; betik baştan yeniden çalıştırılmaz (var olan kaynakta durur).
+İlk beş adım bir kez çalışır; betik baştan yeniden çalıştırılmaz (var olan kaynakta durur).
 Yeni sürüm yayınlamak için yalnızca son adımlar çalıştırılır:
 
 ```bash
