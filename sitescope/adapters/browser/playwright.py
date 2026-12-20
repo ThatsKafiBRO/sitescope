@@ -13,6 +13,7 @@ from playwright.async_api import Browser as Chromium
 from playwright.async_api import (
     BrowserContext,
     CDPSession,
+    ConsoleMessage,
     Page,
     Playwright,
     Request,
@@ -29,7 +30,14 @@ from sitescope.adapters.browser.consent import (
     NOT_DISMISSED,
 )
 from sitescope.adapters.http.client import Resolver, resolve_host
-from sitescope.core.models import AxeViolation, PageSnapshot, PerfMetrics, Viewport
+from sitescope.core.models import (
+    AxeViolation,
+    Cookie,
+    PageSnapshot,
+    PerfMetrics,
+    Resource,
+    Viewport,
+)
 from sitescope.core.urlguard import Reason, check_address, normalize
 from sitescope.ports.browser import BrowserSession
 
@@ -42,6 +50,20 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 # How Chromium names a request the guard cancelled; nothing else here cancels with it.
 _BLOCKED = "net::ERR_BLOCKED_BY_CLIENT"
 _PIPE_BYTES = 65536
+# What a resource keeps of its response headers: caching, compression and its format.
+_RESOURCE_HEADERS = (
+    "cache-control",
+    "expires",
+    "etag",
+    "last-modified",
+    "content-encoding",
+    "content-type",
+)
+_CONSOLE_LEVELS = ("warning", "error")
+_CONSOLE_LIMIT = 50
+# Console messages the audit itself causes: a request the guard cancelled (listed under
+# its own name) and Playwright's notice that it refused a service worker.
+_OWN_NOISE = (_BLOCKED, "blocked by Playwright")
 # SOCKS5 (RFC 1928): the connect command, address kinds, and the two replies used here.
 _SOCKS_CONNECT, _SOCKS_IPV4, _SOCKS_NAME = 1, 1, 3
 _SOCKS_GRANTED = b"\x05\x00\x00\x01" + bytes(6)
@@ -119,6 +141,33 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
             await writer.drain()
     finally:
         writer.close()
+
+
+async def _resources(finished: list[Request]) -> list[Resource]:
+    """What each answered request brought: kind, bytes on the wire, kept headers."""
+    resources: list[Resource] = []
+    for request in finished:
+        response = await request.response()
+        # Inline data never crossed the network; a redirect hop brought no resource.
+        if (
+            request.url.startswith("data:")
+            or response is None
+            or 300 <= response.status < 400
+        ):
+            continue
+        sizes = await request.sizes()
+        headers = await response.all_headers()
+        resources.append(
+            Resource(
+                url=request.url,
+                type=request.resource_type,
+                size_bytes=sizes["responseHeadersSize"] + sizes["responseBodySize"],
+                headers={
+                    name: headers[name] for name in _RESOURCE_HEADERS if name in headers
+                },
+            )
+        )
+    return resources
 
 
 class PlaywrightBrowser:
@@ -330,6 +379,18 @@ class PlaywrightBrowser:
         devtools = await session.context.new_cdp_session(page)
         await devtools.send("Network.enable")
         await devtools.send("Network.setCacheDisabled", {"cacheDisabled": True})
+        finished: list[Request] = []
+        console: list[str] = []
+
+        def heard(message: ConsoleMessage) -> None:
+            ours = any(mark in message.text for mark in _OWN_NOISE)
+            if message.type in _CONSOLE_LEVELS and not ours:
+                console.append(f"{message.type}: {message.text}")
+
+        # Playwright cannot take a built-in method such as list.append as a listener.
+        page.on("requestfinished", lambda request: finished.append(request))
+        page.on("console", heard)
+        page.on("pageerror", lambda error: console.append(f"error: {error}"))
         response = None
         consent = "none"
         try:
@@ -384,6 +445,29 @@ class PlaywrightBrowser:
             logger.warning(
                 "axe did not finish: url=%s error=%s", url, type(error).__name__
             )
+        # None for both when they cannot be read: the rules then know they are missing.
+        resources: list[Resource] | None = None
+        cookies: list[Cookie] | None = None
+        try:
+            async with asyncio.timeout(self._timeout):
+                resources = await _resources(finished)
+                # The cookies the browser would send to this page, flags as it holds them.
+                held = await devtools.send("Network.getCookies")
+            cookies = [
+                Cookie(
+                    name=cookie["name"],
+                    secure=cookie["secure"],
+                    http_only=cookie["httpOnly"],
+                    same_site=cookie.get("sameSite"),
+                )
+                for cookie in held["cookies"]
+            ]
+        except (TimeoutError, PlaywrightError) as error:
+            logger.warning(
+                "resources or cookies not read: url=%s error=%s",
+                url,
+                type(error).__name__,
+            )
         return PageSnapshot(
             url=url,
             final_url=response.url,
@@ -393,14 +477,17 @@ class PlaywrightBrowser:
             html=html,
             axe_violations=violations,
             perf=perf,
-            # The snapshot has no field of its own for these; Chromium reports a
-            # cancelled request on the console too, so they are kept with its errors.
+            resources=resources,
+            cookies=cookies,
+            # The snapshot has no field of its own for the first two; Chromium reports
+            # a cancelled request on the console too, so they are kept with its errors.
             console_errors=[
                 *(
                     f"blocked request: {address}"
                     for address in dict.fromkeys(session.blocked)
                 ),
                 *([NOT_DISMISSED] if consent == "stuck" else []),
+                *console[:_CONSOLE_LIMIT],
             ]
             or None,
         )

@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": 500,
+    "message": "Lighthouse returned error: FAILED_DOCUMENT_REQUEST.",
+    "errors": [
+      {
+        "message": "Lighthouse returned error: FAILED_DOCUMENT_REQUEST.",
+        "domain": "lighthouse",
+        "reason": "lighthouseError"
+      }
+    ]
+  }
+}
