@@ -138,6 +138,42 @@ def test_the_same_audit_within_the_hour_is_answered_from_the_cache() -> None:
     assert [score.category for score in narrow.scorecard.categories] == ["A"]
 
 
+def test_an_audit_answered_from_the_cache_still_sends_what_the_page_draws() -> None:
+    app = build_app(
+        Settings(_env_file=None),
+        browser=FakeBrowser(SNAPSHOTS),
+        http=FakeHttp({}),
+        storage=MemoryStorage(),
+    )
+    wide = {
+        "url": "http://multipage.test",
+        "categories": ["A", "B"],
+        "viewport": "mobile",
+    }
+
+    def drawn(client: TestClient, request: dict[str, object]) -> list[list[str]]:
+        audit_id = client.post("/api/audits", json=request).json()["id"]
+        blocks = client.get(f"/api/audits/{audit_id}/events").text.strip().split("\n\n")
+        events = [
+            [line for line in block.splitlines() if not line.startswith("id: ")]
+            for block in blocks
+        ]
+        return [e for e in events if e[0] in ("event: page", "event: rule")]
+
+    with TestClient(app) as client:
+        first = drawn(client, wide)
+        again = drawn(client, wide)
+        narrow = drawn(client, {**wide, "categories": ["A"]})
+
+    assert {event[0] for event in first} == {"event: page", "event: rule"}
+    assert again == first
+    # The narrower request draws its own categories only.
+    pages = [event for event in narrow if event[0] == "event: page"]
+    assert len(pages) == len([e for e in first if e[0] == "event: page"])
+    assert narrow != first
+    assert all('"rule_id": "A' in e[1] for e in narrow if e[0] == "event: rule")
+
+
 class SlowBrowser(FakeBrowser):
     """The recorded sites; every visit takes ten seconds of the fake clock."""
 

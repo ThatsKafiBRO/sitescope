@@ -5,7 +5,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import version
@@ -37,6 +37,7 @@ from sitescope.core.models import (
     RuleExplanation,
     RuleResult,
     SiteRef,
+    Viewport,
 )
 from sitescope.core.profile import Profile, load_profile
 from sitescope.core.scoring import build_scorecard
@@ -178,6 +179,13 @@ class AuditLine:
     # shortcut: kept in this process like the cache. A member's site has its kept
     # list in storage instead; a visitor has no account to keep one under.
     _plans: dict[tuple[str, int], tuple[str, ...]] = field(default_factory=dict)
+    # What each crawl found, by its page list and view: an audit answered from the
+    # cache sends its progress from here, since the stored result keeps neither why
+    # a page was skipped nor a site rule's own result.
+    # shortcut: kept in this process like the cache, and never emptied.
+    _crawls: dict[
+        tuple[tuple[str, ...], Viewport], tuple[list[PageOutcome], list[RuleResult]]
+    ] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._cache = AuditCache(self.profile)
@@ -290,6 +298,15 @@ class AuditLine:
             if group is not None and cached is None:
                 self._crawling.add(group)
         if cached is not None:
+            # No crawl, but the progress page draws from these events all the same.
+            wanted = set(request.categories)
+            pages, site_results = self._crawls[
+                tuple(cached.plan.pages), request.viewport
+            ]
+            for number, outcome in enumerate(pages, start=1):
+                kept = [r for r in outcome.results if r.rule_id[0] in wanted]
+                self._publish_page(publish, number, replace(outcome, results=kept))
+            _publish_rules(publish, [r for r in site_results if r.rule_id[0] in wanted])
             return cached.model_copy(update={"request": request})
         publish("step", {"step": "collect"})
         number = 0
@@ -297,17 +314,7 @@ class AuditLine:
         async def on_page(outcome: PageOutcome) -> None:
             nonlocal number
             number += 1
-            card = build_scorecard(outcome.results, self.profile)
-            publish(
-                "page",
-                {
-                    "number": number,  # 1-based place in the crawl plan
-                    "url": outcome.url,
-                    "skipped": outcome.skipped,
-                    "score": card.score,
-                    "max_score": card.max_score,
-                },
-            )
+            self._publish_page(publish, number, outcome)
 
         audit = await _collect(
             request,
@@ -321,20 +328,45 @@ class AuditLine:
             clock=self.clock,
             previous=previous,
         )
-        for rule in audit.site_results:
-            publish(
-                "rule",
-                {
-                    "rule_id": rule.rule_id,
-                    "status": rule.status,
-                    "ratio": rule.ratio,
-                    "explanation": rule.explanation,
-                },
-            )
+        _publish_rules(publish, audit.site_results)
         result, results = _result(request, audit, self.profile)
         self._plans[asked.start_url, max_pages] = tuple(audit.plan.pages)
+        self._crawls[tuple(audit.plan.pages), request.viewport] = (
+            audit.pages,
+            audit.site_results,
+        )
         self._cache.put(result, results)
         return result
+
+    def _publish_page(
+        self, publish: Callable[..., None], number: int, outcome: PageOutcome
+    ) -> None:
+        card = build_scorecard(outcome.results, self.profile)
+        publish(
+            "page",
+            {
+                "number": number,  # 1-based place in the crawl plan
+                "url": outcome.url,
+                "skipped": outcome.skipped,
+                "score": card.score,
+                "max_score": card.max_score,
+            },
+        )
+
+
+def _publish_rules(
+    publish: Callable[..., None], site_results: list[RuleResult]
+) -> None:
+    for rule in site_results:
+        publish(
+            "rule",
+            {
+                "rule_id": rule.rule_id,
+                "status": rule.status,
+                "ratio": rule.ratio,
+                "explanation": rule.explanation,
+            },
+        )
 
 
 async def audit_once(
