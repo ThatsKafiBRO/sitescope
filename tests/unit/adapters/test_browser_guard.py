@@ -11,6 +11,7 @@ from ipaddress import IPv4Address, ip_address
 from urllib.parse import urlsplit
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Route
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
@@ -116,6 +117,46 @@ async def test_request_to_a_name_that_does_not_resolve_is_cancelled() -> None:
 
     assert method == "Fetch.failRequest"
     assert params["errorReason"] == "NameNotResolved"
+
+
+async def test_request_to_an_address_that_cannot_be_read_is_cancelled() -> None:
+    browser = PlaywrightBrowser(timeout_seconds=5, resolve=resolve)
+
+    assert await answer(browser, "http://[not-an-address/") == REFUSED
+
+
+async def test_guard_survives_a_page_that_closed_while_its_request_was_checked() -> (
+    None
+):
+    class GoneDevtools:
+        async def send(self, method: str, params: dict[str, str]) -> None:
+            raise PlaywrightError("Target page, context or browser has been closed")
+
+    browser = PlaywrightBrowser(timeout_seconds=5, resolve=resolve)
+
+    await browser._guard(
+        GoneDevtools(), {"requestId": "7", "request": {"url": "http://shop.test/"}}
+    )
+
+
+async def test_page_address_that_does_not_resolve_is_a_connection_error() -> None:
+    browser = PlaywrightBrowser(timeout_seconds=5, resolve=resolve)
+
+    with pytest.raises(ConnectionError, match="does not resolve"):
+        await browser._checked("http://unknown.test/")
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [("http://intranet.test/", "private_ip"), (METADATA, "metadata")],
+)
+async def test_page_address_the_guard_refuses_is_a_value_error(
+    url: str, reason: str
+) -> None:
+    browser = PlaywrightBrowser(timeout_seconds=5, resolve=resolve)
+
+    with pytest.raises(ValueError, match=reason):
+        await browser._checked(url)
 
 
 class InnerSite:
@@ -347,6 +388,47 @@ async def test_relay_carries_an_allowed_connection_to_the_checked_address(
         answer = await reader.read()
 
     assert answer.endswith(b"<h1>Inner</h1>")
+
+
+async def relay_answer(browser: PlaywrightBrowser, request: bytes) -> bytes:
+    """Everything the relay sends back for the bytes of one SOCKS5 client."""
+    server = await asyncio.start_server(browser._relay, "127.0.0.1", 0)
+    reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
+    try:
+        writer.write(b"\x05\x01\x00" + request)
+        writer.write_eof()
+        async with asyncio.timeout(5):
+            return await reader.read()
+    finally:
+        writer.close()
+        server.close()
+
+
+SOCKS_GREETING_ANSWER = b"\x05\x00"
+
+
+async def test_relay_grants_nothing_when_nobody_listens_at_the_address() -> None:
+    browser = PlaywrightBrowser(
+        timeout_seconds=5, allow_private_hosts=True, resolve=resolve
+    )
+    closed = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
+    port = closed.sockets[0].getsockname()[1]
+    closed.close()
+    await closed.wait_closed()
+    connect = b"\x05\x01\x00\x01" + IPv4Address("127.0.0.1").packed
+
+    answer = await relay_answer(browser, connect + port.to_bytes(2))
+
+    assert answer == SOCKS_GREETING_ANSWER
+
+
+async def test_relay_hangs_up_on_a_client_that_stops_mid_request() -> None:
+    browser = PlaywrightBrowser(timeout_seconds=5, resolve=resolve)
+
+    # A name of nine bytes is announced, three arrive.
+    answer = await relay_answer(browser, b"\x05\x01\x00\x03\x09sho")
+
+    assert answer == SOCKS_GREETING_ANSWER
 
 
 async def snapshot_of_shop(browser: PlaywrightBrowser, pages: dict[str, str]) -> str:
