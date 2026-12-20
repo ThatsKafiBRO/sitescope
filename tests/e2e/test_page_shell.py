@@ -44,10 +44,15 @@ class _Held(FakeBrowser):
         return await super().snapshot(session, url)
 
 
-def _client(browser: FakeBrowser | None = None, user: User | None = None) -> TestClient:
-    storage = MemoryStorage()
+def _client(
+    browser: FakeBrowser | None = None,
+    user: User | None = None,
+    storage: MemoryStorage | None = None,
+    allowlist: str = "",  # the addresses of the accounts with access
+) -> TestClient:
+    storage = storage or MemoryStorage()
     app = build_app(
-        Settings(_env_file=None, allow_private_hosts=True),
+        Settings(_env_file=None, allow_private_hosts=True, allowlist=allowlist),
         browser=browser or FakeBrowser(FIXTURES / "snapshots"),
         http=FakeHttp({}),
         storage=storage,
@@ -189,3 +194,47 @@ def test_account_pages_follow_the_content_policy(path: str) -> None:
         assert danger is not None
         assert danger.css_first('form[data-method="DELETE"] button') is not None
         assert tree.css_first('form[data-api="/auth/verify/send"]') is not None
+
+
+def test_trend_page_draws_only_when_a_view_has_two_audits() -> None:
+    owner = MEMBER.model_copy(update={"email_verified": True})
+    storage = MemoryStorage()
+    with _client(user=owner, storage=storage) as client:
+        audit_id = _audit(client)
+        once = _clean(client, "/sites/flawed.test")
+        result = asyncio.run(storage.get_audit(audit_id))
+        assert result is not None
+        asyncio.run(storage.save_audit("ikinci", owner.id, result))
+        twice = _clean(client, "/sites/flawed.test")
+
+    # One audit: the empty state with the next step, the scores still in a table.
+    assert once.css_first("canvas") is None and not once.css("script")
+    assert once.css_first('main a.btn[href="/"]') is not None
+    assert once.css_first(f'main table a[href="/a/{audit_id}"]') is not None
+    # Two audits: a chart in each card, over the table of the same scores.
+    cards = twice.css("main section")
+    assert cards
+    for card in cards:
+        assert card.css_first("canvas[data-chart]") is not None
+        assert len(card.css("tbody tr")) == 2
+
+
+def test_comparison_page_follows_the_content_policy() -> None:
+    owner = MEMBER.model_copy(update={"email_verified": True})
+    urls = ["http://multipage.test", "http://flawed.test"]
+    with _client(user=owner, allowlist=owner.email) as client:
+        asked = {"urls": urls, "categories": ["B", "D"], "viewport": "mobile"}
+        started = client.post("/api/batches", json=asked)
+        assert started.status_code == 202, started.text
+        batch = started.json()
+        for row in batch["rows"]:
+            client.get(f"/api/audits/{row['audit_id']}/events")
+        tree = _clean(client, f"/batches/{batch['id']}")
+
+    rows = tree.css("main tbody tr")
+    assert len(rows) == 2
+    for row in rows:
+        # The state is a badge whose text is the state itself; the score has its bar.
+        assert row.css_first("td .badge") is not None
+    assert tree.css_first("main tbody svg rect[width$='%']") is not None
+    assert tree.css_first("main a[download]") is not None

@@ -259,3 +259,22 @@
     content: "✓ ";
   }
 }
+
+/* Marks for badges whose text must stay exactly the name of the state. */
+@layer components {
+  .mark-ok::before {
+    content: "✓";
+  }
+
+  .mark-no::before {
+    content: "✕";
+  }
+
+  .mark-part::before {
+    content: "◐";
+  }
+
+  .mark-wait::before {
+    content: "…";
+  }
+}

@@ -345,7 +345,13 @@ def _add_views(app: FastAPI, views: Views) -> None:
     @app.get("/sites/{host}", response_class=HTMLResponse)
     async def trend_page(request: Request, host: str) -> HTMLResponse:
         history = await views.history(host, request)
-        context = {"host": history.host, "charts": _charts(history)}
+        charts = _charts(history)
+        # A line needs two audits of one view; with fewer the page shows no chart.
+        drawable = any(
+            len(v.overall) > 1 or any(len(p) > 1 for p in v.categories.values())
+            for v in history.views
+        )
+        context = {"host": history.host, "charts": charts, "drawable": drawable}
         return _templates.TemplateResponse(request, "trend.html", context)
 
     @app.get("/batches/{batch_id}", response_class=HTMLResponse)

@@ -1,49 +1,58 @@
 {% extends "base.html" %}
+{% from "_ui.html" import bar %}
 {# batch: the sites in the asked order; scope: the category scores of a finished row, empty while none has finished. #}
 {% block title %}Site karşılaştırması – SiteScope{% endblock %}
+{# The mark of each state is drawn by its class, so the cell text stays the state's name. #}
+{% set status_badges = {
+  "queued": "badge-none mark-wait",
+  "running": "badge-info mark-wait",
+  "done": "badge-good mark-ok",
+  "failed": "badge-poor mark-no",
+  "interrupted": "badge-fair mark-part",
+} %}
 {% block content %}
-<h1 id="karsilastirma" class="text-3xl font-bold">Site karşılaştırması</h1>
-<p class="mt-2 text-slate-700">Her site aynı kapsam ve görünümle denetlenir. Denetimi tamamlanamayan site de nedeniyle birlikte satırında durur.</p>
+<h1 id="karsilastirma" class="text-3xl leading-tight font-bold">Site karşılaştırması</h1>
+<p class="mt-1.5 max-w-3xl text-[15px] leading-relaxed text-slate-600">Her site aynı kapsam ve görünümle denetlenir. Denetimi tamamlanamayan site de nedeniyle birlikte satırında durur.</p>
 {% if active %}
-<p role="status" class="mt-4 font-semibold">Bazı denetimler sürüyor; güncel tablo için sayfayı yenileyin.</p>
+<p role="status" class="notice notice-info mt-4 font-semibold">Bazı denetimler sürüyor; güncel tablo için sayfayı yenileyin.</p>
 {% endif %}
 
-<div class="mt-6 overflow-x-auto">
-  <table aria-labelledby="karsilastirma" class="w-full border border-slate-300 bg-white text-left">
+<div class="table-card mt-6">
+  <table aria-labelledby="karsilastirma" class="data-table min-w-[640px]">
     <thead>
-      <tr class="border-b border-slate-300">
-        <th scope="col" class="px-4 py-2">Site</th>
-        <th scope="col" class="px-4 py-2">Durum</th>
-        <th scope="col" class="px-4 py-2">Puan</th>
+      <tr>
+        <th scope="col">Site</th>
+        <th scope="col">Durum</th>
+        <th scope="col">Puan</th>
         {% for part in scope %}
-        <th scope="col" class="px-4 py-2">{{ category_names[part.category] }}</th>
+        <th scope="col">{{ category_names[part.category] }}</th>
         {% endfor %}
-        <th scope="col" class="px-4 py-2">Açıklama</th>
-        <th scope="col" class="px-4 py-2">Sonuç</th>
+        <th scope="col">Açıklama</th>
+        <th scope="col">Sonuç</th>
       </tr>
     </thead>
     <tbody>
       {% for row in batch.rows %}
-      <tr class="border-b border-slate-200">
-        <th scope="row" class="break-all px-4 py-2 font-normal">{{ row.host }}</th>
-        <td class="px-4 py-2">{{ status_names[row.status] }}</td>
-        <td class="px-4 py-2 font-semibold">{% if row.score is none %}–{% else %}{{ row.score | number }} / {{ row.max_score | number }}{% endif %}</td>
+      <tr>
+        <th scope="row" class="break-all">{{ row.host }}</th>
+        <td><span class="badge {{ status_badges[row.status] }}">{{ status_names[row.status] }}</span></td>
+        <td class="w-32 font-semibold tabular-nums">{% if row.score is none %}–{% else %}<span class="mb-1.5 block">{{ row.score | number }} / {{ row.max_score | number }}</span>{{ bar(row.score, row.max_score) }}{% endif %}</td>
         {% if row.categories %}
         {% for part in row.categories %}
-        <td class="px-4 py-2">{{ part.score | number }} / {{ part.max_score | number }}</td>
+        <td class="tabular-nums">{{ part.score | number }} / {{ part.max_score | number }}</td>
         {% endfor %}
         {% else %}
         {% for part in scope %}
-        <td class="px-4 py-2">–</td>
+        <td>–</td>
         {% endfor %}
         {% endif %}
-        <td class="px-4 py-2">{{ row.error or "" }}</td>
-        <td class="px-4 py-2">{% if row.status == "done" %}<a class="underline" href="/a/{{ row.audit_id }}" aria-label="Sonuç: {{ row.host }}">Sonuç</a>{% endif %}</td>
+        <td class="text-slate-700">{{ row.error or "" }}</td>
+        <td>{% if row.status == "done" %}<a class="link" href="/a/{{ row.audit_id }}" aria-label="Sonuç: {{ row.host }}">Sonuç</a>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
-<p class="mt-6"><a class="underline" href="/api/batches/{{ batch.id }}/export.csv" download>Tabloyu CSV olarak indir</a></p>
+<p class="mt-6"><a class="btn btn-outline" href="/api/batches/{{ batch.id }}/export.csv" download>Tabloyu CSV olarak indir</a></p>
 {% endblock %}
