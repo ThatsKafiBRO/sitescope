@@ -23,9 +23,9 @@
 /tests/fixtures/sites/        @huseyin-tutak
 
 # 3. Rules and profiles
-/sitescope/core/rules/        @Zmly
-/sitescope/core/profile.py    @Zmly
-/sitescope/profiles/          @Zmly
+/sitescope/core/rules/        @Zmly007
+/sitescope/core/profile.py    @Zmly007
+/sitescope/profiles/          @Zmly007
 
 # 4. AI and report (ports/llm.py and rules E1, E2, E4 override the patterns above)
 /sitescope/ports/llm.py       @melihdgzl
