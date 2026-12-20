@@ -1,13 +1,20 @@
 """Composition root: the only module that chooses and wires adapters."""
 
-from dataclasses import dataclass
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from functools import partial
 from importlib.metadata import version
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 
+from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
-from sitescope.app.pipeline import run_rules
+from sitescope.adapters.storage import SqlStorage
+from sitescope.app.jobs import JobManager
+from sitescope.app.pipeline import AuditFailed, PageOutcome, audit_site, run_rules
 from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
@@ -15,16 +22,24 @@ from sitescope.core.models import (
     CrawlPlan,
     PageSnapshot,
     Probes,
+    RuleResult,
+    SiteRef,
     SiteSnapshot,
 )
 from sitescope.core.profile import Profile, load_profile
 from sitescope.core.scoring import build_scorecard
 from sitescope.core.urlguard import normalize
+from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
+from sitescope.ports.storage import Storage
+from sitescope.web.api import AuditStatus, add_api
+from sitescope.web.events import AuditEvents, add_events
 
 # The architecture document names a page size limit without a value.
 # TODO: move to the settings once the limit is decided.
 _MAX_HTML_BYTES = 5_000_000
+
+_UNEXPECTED_FAILURE = "Denetim beklenmeyen bir hatayla durdu."
 
 
 class StartPageUnavailable(Exception):
@@ -66,7 +81,7 @@ class Engine:
             plan=CrawlPlan(pages=[page.url]),
             scorecard=build_scorecard(results, self.profile),
             findings=[finding for result in results for finding in result.findings],
-            versions={"engine": version("sitescope"), "profile": "default"},
+            versions=_versions(),
         )
 
     async def _probe(self, start_url: str) -> Probes:
@@ -83,6 +98,108 @@ class Engine:
         )
 
 
+def _versions() -> dict[str, str]:
+    return {"engine": version("sitescope"), "profile": "default"}
+
+
+@dataclass
+class AuditLine:
+    """Audits started from the web: one at a time, progress published as events."""
+
+    browser: Browser
+    http: Http
+    storage: Storage
+    events: AuditEvents
+    profile: Profile
+    max_pages: int
+    jobs: JobManager = field(default_factory=JobManager)
+
+    async def start(self, request: AuditRequest) -> str:
+        audit_id = str(uuid.uuid4())
+        self.events.publish(audit_id, "step", {"step": "queued"})
+        await self.jobs.submit(audit_id, partial(self._run, audit_id, request))
+        return audit_id
+
+    def status(self, audit_id: str) -> AuditStatus | None:
+        job = self.jobs.get(audit_id)
+        if job is None:
+            return None
+        return AuditStatus(
+            status=job.status, position=self.jobs.position(audit_id), error=job.error
+        )
+
+    async def _run(self, audit_id: str, request: AuditRequest) -> None:
+        publish = partial(self.events.publish, audit_id)
+        try:
+            result = await self._audit(request, publish)
+            publish("step", {"step": "save"})
+            # No accounts yet: every audit is stored as an anonymous one.
+            await self.storage.save_audit(audit_id, None, result)
+        except AuditFailed as error:
+            publish("error", {"message": str(error)})
+            raise
+        except Exception:
+            # The message may quote page text; the job line logs the error type.
+            publish("error", {"message": _UNEXPECTED_FAILURE})
+            raise
+        card = result.scorecard
+        publish("done", {"score": card.score, "max_score": card.max_score})
+
+    async def _audit(
+        self, request: AuditRequest, publish: Callable[..., None]
+    ) -> AuditResult:
+        publish("step", {"step": "collect"})
+        number = 0
+
+        async def on_page(outcome: PageOutcome) -> None:
+            nonlocal number
+            number += 1
+            card = build_scorecard(outcome.results, self.profile)
+            publish(
+                "page",
+                {
+                    "number": number,  # 1-based place in the crawl plan
+                    "url": outcome.url,
+                    "skipped": outcome.skipped,
+                    "score": card.score,
+                    "max_score": card.max_score,
+                },
+            )
+
+        audit = await audit_site(
+            request.url,
+            request.categories,
+            browser=self.browser,
+            http=self.http,
+            max_pages=self.max_pages,
+            max_text_bytes=_MAX_HTML_BYTES,
+            params=self.profile.params,
+            on_page=on_page,
+        )
+        for rule in audit.site_results:
+            publish(
+                "rule",
+                {
+                    "rule_id": rule.rule_id,
+                    "status": rule.status,
+                    "ratio": rule.ratio,
+                    "explanation": rule.explanation,
+                },
+            )
+        site: SiteRef = audit.snapshot.site
+        results: list[RuleResult] = [
+            result for page in audit.pages for result in page.results
+        ] + audit.site_results
+        return AuditResult(
+            request=request,
+            site=site,
+            plan=audit.plan,
+            scorecard=build_scorecard(results, self.profile, site.start_url),
+            findings=[finding for result in results for finding in result.findings],
+            versions=_versions(),
+        )
+
+
 def build_engine(settings: Settings | None = None) -> Engine:
     """Build the audit engine with the adapters the settings select."""
     settings = settings or Settings()
@@ -95,8 +212,49 @@ def build_engine(settings: Settings | None = None) -> Engine:
     )
 
 
-def build_app(settings: Settings | None = None) -> FastAPI:
-    """Build the web application."""
-    app = FastAPI(title="SiteScope")
-    app.state.settings = settings or Settings()
+def build_app(
+    settings: Settings | None = None,
+    *,
+    browser: Browser | None = None,
+    http: Http | None = None,
+    storage: Storage | None = None,
+) -> FastAPI:
+    """Build the web application; tests pass their fakes in place of the adapters."""
+    settings = settings or Settings()
+    closing: list[Callable[[], Awaitable[None]]] = []
+    if browser is None:
+        browser = chromium = PlaywrightBrowser(
+            settings.page_timeout_seconds,
+            allow_private_hosts=settings.allow_private_hosts,
+        )
+        closing.append(chromium.close)
+    if storage is None:
+        storage = database = SqlStorage(settings.database_url)
+        closing.append(database.close)
+    http = http or HttpxClient(
+        settings.page_timeout_seconds,
+        allow_private_hosts=settings.allow_private_hosts,
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        for close in closing:
+            await close()
+
+    events = AuditEvents()
+    line = AuditLine(
+        browser=browser,
+        http=http,
+        storage=storage,
+        events=events,
+        profile=load_profile(),
+        # Until accounts exist every request is an anonymous one.
+        max_pages=settings.max_pages_anonymous,
+    )
+    app = FastAPI(title="SiteScope", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.events = events
+    add_api(app, line, storage, events)
+    add_events(app, events)
     return app
