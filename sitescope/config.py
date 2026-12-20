@@ -6,6 +6,7 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LLMMode = Literal["off", "mock", "gemini", "claude", "auto"]
+LOCAL_URL = "http://localhost:8000"
 
 
 class Settings(BaseSettings):
@@ -42,6 +43,23 @@ class Settings(BaseSettings):
 
     # E-mail addresses of the accounts with access (team and instructor), comma-separated.
     allowlist: str = ""
+
+    # The address visitors open the application at. Mailed links and the providers'
+    # return addresses start with it; the Host header of a request is not trusted.
+    public_url: str = LOCAL_URL
+
+    # Provider sign-in; a provider without both values is not offered.
+    github_client_id: str = ""
+    github_client_secret: SecretStr = SecretStr("")
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+
+    # The account the mails go out from; made for Gmail with an app password.
+    # Without it the local application prints its mails and a published one sends none.
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
 
     # Tests only: lets the address guard reach local fixture sites.
     allow_private_hosts: bool = False
