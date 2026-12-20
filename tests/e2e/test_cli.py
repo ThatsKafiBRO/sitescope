@@ -23,7 +23,19 @@ def test_flawed_site_gets_a_two_rule_scorecard_with_no_points(
     audit = audit_json(fixture_sites["flawed"])
 
     card = audit.scorecard
-    scores = {rule.rule_id: (rule.status, rule.score) for rule in card.rules}
+    # Accessibility rules read the axe result, which a plain HTTP audit does not have.
+    assert {r.rule_id for r in card.rules if r.status == "not_applicable"} == {
+        "A1",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+    }
+    scores = {
+        rule.rule_id: (rule.status, rule.score)
+        for rule in card.rules
+        if rule.status != "not_applicable"
+    }
     # B1: long title, no description. D1: no redirect, no HSTS, no HTTPS to check.
     assert scores == {"B1": ("scored", 0.0), "D1": ("scored", 0.0)}
     assert (card.score, card.max_score) == (0.0, 11.0)
@@ -36,7 +48,7 @@ def test_good_site_earns_b1_in_full_and_the_hsts_item_of_d1(
 ) -> None:
     card = audit_json(fixture_sites["good"]).scorecard
 
-    scores = {rule.rule_id: rule.score for rule in card.rules}
+    scores = {r.rule_id: r.score for r in card.rules if r.status == "scored"}
     # The local server speaks plain http only, so D1 keeps one item of three.
     assert scores == {"B1": 5.0, "D1": pytest.approx(2.0)}
     assert card.max_score == 11.0

@@ -1,0 +1,62 @@
+"""Shared helpers of the rule tests: evaluate one rule on one built page snapshot."""
+
+from pathlib import Path
+
+from sitescope.core.models import (
+    AxeViolation,
+    PageSnapshot,
+    RuleResult,
+    SiteRef,
+    SiteSnapshot,
+)
+from sitescope.core.profile import load_profile
+from sitescope.core.rules.base import Rule, RuleContext
+
+SITES_DIR = Path(__file__).parents[2] / "fixtures" / "sites"
+URL = "https://example.com/"
+
+# What a real Chromium run of axe reports for the flawed sample site's start page;
+# the browser test of the axe collection asserts exactly these two entries.
+FLAWED_AXE = [
+    AxeViolation(
+        rule="image-alt",
+        impact="critical",
+        selector="img",
+        snippet='<img src="/logo.svg" width="120" height="120">',
+    ),
+    AxeViolation(
+        rule="color-contrast",
+        impact="serious",
+        selector=".low-contrast",
+        snippet='<p class="low-contrast">Atölyemizde</p>',
+    ),
+]
+
+
+def site_page(site: str) -> str:
+    return (SITES_DIR / site / "index.html").read_text(encoding="utf-8")
+
+
+def violation(rule: str, selector: str) -> AxeViolation:
+    return AxeViolation(rule=rule, impact="serious", selector=selector)
+
+
+async def evaluate_page(
+    rule: Rule, html: str, axe: list[AxeViolation] | None
+) -> RuleResult:
+    """Run a rule on a page with the given HTML and axe result (None: axe did not run).
+
+    Parameters come from the default profile, as in a real audit.
+    """
+    page = PageSnapshot(
+        url=URL,
+        final_url=URL,
+        status=200,
+        redirect_chain=[],
+        headers={},
+        html=html,
+        axe_violations=axe,
+    )
+    site = SiteSnapshot(site=SiteRef(host="example.com", start_url=URL), pages=[page])
+    params = load_profile().params[rule.id]
+    return await rule.evaluate(RuleContext(site=site, page=page, params=params))
