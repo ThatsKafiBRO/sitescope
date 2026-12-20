@@ -9,7 +9,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sitescope.adapters.storage import MemoryStorage
-from sitescope.core.models import AuditRequest, AuditResult, CrawlPlan, ScoreCard
+from sitescope.core.models import (
+    AuditRequest,
+    AuditResult,
+    CategoryScore,
+    CrawlPlan,
+    ScoreCard,
+)
 from sitescope.core.urlguard import normalize
 from sitescope.ports.storage import User
 from sitescope.web.api import AuditStatus, add_api
@@ -39,7 +45,11 @@ class InstantAudits:
             site=normalize(request.url),
             plan=CrawlPlan(pages=[request.url]),
             scorecard=ScoreCard(
-                score=7, max_score=10, categories=[], rules=[], pages=[]
+                score=7,
+                max_score=10,
+                categories=[CategoryScore(category="A", score=7, max_score=10)],
+                rules=[],
+                pages=[],
             ),
             findings=[],
             versions={"engine": "1.0.0", "profile": "default"},
@@ -72,6 +82,12 @@ def app(storage: MemoryStorage) -> FastAPI:
 def browser(app: FastAPI) -> TestClient:
     """A browser of its own cookie jar. The cookies are Secure, so it speaks https."""
     return TestClient(app, base_url=ORIGIN, follow_redirects=False)
+
+
+def history_ids(client: TestClient) -> list[str]:
+    """The audits in the member's trend of the audited category, oldest first."""
+    [view] = client.get(HISTORY).json()["views"]
+    return [point["id"] for point in view["categories"]["A"]]
 
 
 def stored_user(storage: MemoryStorage, email: str = VICTIM) -> User:

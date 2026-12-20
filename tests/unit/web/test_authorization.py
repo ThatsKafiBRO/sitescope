@@ -11,6 +11,7 @@ from sitescope.adapters.storage import MemoryStorage
 from sitescope.core.models import (
     AuditRequest,
     AuditResult,
+    CategoryScore,
     CrawlPlan,
     ScoreCard,
 )
@@ -31,7 +32,13 @@ def _result(request: AuditRequest) -> AuditResult:
         request=request,
         site=normalize(request.url),
         plan=CrawlPlan(pages=[request.url]),
-        scorecard=ScoreCard(score=7, max_score=10, categories=[], rules=[], pages=[]),
+        scorecard=ScoreCard(
+            score=7,
+            max_score=10,
+            categories=[CategoryScore(category="A", score=7, max_score=10)],
+            rules=[],
+            pages=[],
+        ),
         findings=[],
         versions={"engine": "1.0.0", "profile": "default"},
     )
@@ -102,6 +109,12 @@ def stranger(app: FastAPI, storage: MemoryStorage) -> TestClient:
     return _member(app, storage, STRANGER)
 
 
+def _history_ids(client: TestClient) -> list[str]:
+    """The audits in the trend of the audited category, oldest first."""
+    [view] = client.get("/api/sites/example.com/history").json()["views"]
+    return [point["id"] for point in view["categories"]["A"]]
+
+
 def _start(client: TestClient) -> str:
     response = client.post("/api/audits", json=REQUEST)
     assert response.status_code == 202
@@ -167,13 +180,7 @@ def test_an_audit_with_no_known_owner_cannot_be_deleted(
 def test_the_owner_reads_the_history_of_a_site(owner: TestClient) -> None:
     first, second = _start(owner), _start(owner)
 
-    response = owner.get("/api/sites/example.com/history")
-
-    assert response.status_code == 200
-    assert response.json() == [
-        {"id": first, "score": 7, "max_score": 10},
-        {"id": second, "score": 7, "max_score": 10},
-    ]
+    assert _history_ids(owner) == [first, second]
 
 
 def test_the_history_takes_the_host_in_any_spelling_of_the_site(
@@ -243,9 +250,7 @@ def test_after_a_restart_the_owner_still_reads_the_history_and_deletes_the_audit
 
     assert other.get("/api/sites/example.com/history").status_code == 404
     assert other.delete(f"/api/audits/{audit_id}").status_code == 404
-    assert [e["id"] for e in later.get("/api/sites/example.com/history").json()] == [
-        audit_id
-    ]
+    assert _history_ids(later) == [audit_id]
     assert later.delete(f"/api/audits/{audit_id}").status_code == 204
     assert asyncio.run(storage.get_audit(audit_id)) is None
 
