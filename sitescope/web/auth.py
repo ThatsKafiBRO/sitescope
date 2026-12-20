@@ -1,5 +1,5 @@
 """Accounts with an e-mail address and a password: register, sign in, sign out,
-verify the address and reset a forgotten password.
+verify the address and reset a forgotten password; or sign in with GitHub or Google.
 
 Passwords are stored as Argon2id hashes. A session lives in the storage and the
 browser holds only its random id, in an HttpOnly, Secure, SameSite=Lax cookie.
@@ -7,6 +7,11 @@ Every request passes the guard added here: it finds the session's user, refuses
 state-changing requests from another origin and keeps unverified accounts from
 starting audits. Verification and reset links carry a single-use, expiring
 token; only its digest is kept.
+
+A provider sign-in asks for the identity and the e-mail address only, is bound
+to the browser that started it by a random state, and drops the provider's token
+once the profile is read. A verified provider address joins the account that
+already has it; if nobody ever proved that account's address, its password goes.
 """
 
 import asyncio
@@ -14,16 +19,18 @@ import hashlib
 import re
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
+import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
+from authlib.integrations.httpx_client import AsyncOAuth2Client, OAuthError
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -32,6 +39,8 @@ from sitescope.ports.mailer import Mailer
 from sitescope.ports.storage import Session, Storage, User
 
 SESSION_COOKIE = "sitescope_session"
+# "__Host-": browsers take this cookie only from this very host, not a sibling.
+OAUTH_STATE_COOKIE = "__Host-sitescope_oauth_state"
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # The requests that start an audit: the home page form and the API.
@@ -138,6 +147,97 @@ class Tokens:
         return row[1] if row[2] > now else None
 
 
+class Identities:
+    """Which account a provider's user signs in to.
+
+    shortcut: lives in this process, so after a restart a provider user is found
+    again only through the verified address; move to the identities table once
+    the storage port has methods for it.
+    """
+
+    def __init__(self) -> None:
+        self._user_ids: dict[tuple[str, str], str] = {}
+
+    def user_of(self, provider: str, subject: str) -> str | None:
+        return self._user_ids.get((provider, subject))
+
+    def link(self, provider: str, subject: str, user_id: str) -> None:
+        self._user_ids[(provider, subject)] = user_id
+
+
+@dataclass(frozen=True)
+class OAuthApp:
+    """The application registered at a provider for this deployment."""
+
+    client_id: str
+    client_secret: str
+
+
+@dataclass(frozen=True)
+class _Profile:
+    subject: str  # the provider's own, never changing id of its user
+    email: str
+    email_verified: bool
+    display_name: str
+
+
+async def _read(client: AsyncOAuth2Client, url: str) -> Any:
+    response = await client.get(url)
+    response.raise_for_status()
+    return response.json()
+
+
+async def _github_profile(client: AsyncOAuth2Client) -> _Profile:
+    user = await _read(client, "https://api.github.com/user")
+    emails = await _read(client, "https://api.github.com/user/emails")
+    primary = next((entry for entry in emails if entry["primary"]), None)
+    if primary is None:
+        raise ValueError("the provider named no primary address")
+    return _Profile(
+        subject=str(user["id"]),
+        email=str(primary["email"]),
+        email_verified=primary["verified"] is True,
+        display_name=str(user.get("name") or user["login"]),
+    )
+
+
+async def _google_profile(client: AsyncOAuth2Client) -> _Profile:
+    # Read from Google itself with the fresh token, so no signed token is parsed.
+    info = await _read(client, "https://openidconnect.googleapis.com/v1/userinfo")
+    email = str(info["email"])
+    return _Profile(
+        subject=str(info["sub"]),
+        email=email,
+        email_verified=info.get("email_verified") is True,
+        display_name=email.split("@")[0],  # the name would need one more scope
+    )
+
+
+@dataclass(frozen=True)
+class _Provider:
+    authorize_url: str
+    token_url: str
+    scope: str  # the identity and the e-mail address, nothing else
+    profile: Callable[[AsyncOAuth2Client], Awaitable[_Profile]]
+
+
+_PROVIDERS = {
+    "github": _Provider(
+        "https://github.com/login/oauth/authorize",
+        "https://github.com/login/oauth/access_token",
+        "user:email",
+        _github_profile,
+    ),
+    "google": _Provider(
+        "https://accounts.google.com/o/oauth2/v2/auth",
+        "https://oauth2.googleapis.com/token",
+        "openid email",
+        _google_profile,
+    ),
+}
+_STATE_LIFETIME_SECONDS = 600  # time to finish signing in at the provider
+
+
 class Credentials(Model):
     email: str = Field(max_length=254)
     password: str = Field(max_length=_MAX_PASSWORD_LENGTH)
@@ -209,14 +309,23 @@ def add_auth(
     mailer: Mailer | None = None,
     public_url: str = "",
     tokens: Tokens | None = None,
+    providers: Mapping[str, OAuthApp] | None = None,
+    identities: Identities | None = None,
 ) -> None:
     """Add the account endpoints and the request guard to the application.
 
     Without a mailer no verification or reset mail goes out. With one, the links
     start with public_url: the Host header of a request is not trusted for them.
+    The providers ("github", "google") send the visitor back to public_url too.
     """
     if mailer is not None and not public_url:
         raise ValueError("mailed links need the public address of the application")
+    providers = providers or {}
+    if providers and not public_url:
+        raise ValueError("provider sign-in needs the public address of the application")
+    if unknown := sorted(set(providers) - set(_PROVIDERS)):
+        raise ValueError(f"unknown sign-in providers: {', '.join(unknown)}")
+    identities = identities or Identities()
     limits = limits or AuthLimits()
     attempts = attempts or Attempts()
     tokens = tokens or Tokens()
@@ -274,6 +383,23 @@ def add_auth(
             await storage.delete_session(session.id)
             return None
         return user
+
+    async def open_session(response: Response, user: User) -> None:
+        # A new id at every sign-in: an id planted beforehand never becomes a session.
+        session = Session(
+            id=f"{secrets.token_urlsafe(32)}.{_password_mark(user)}",
+            user_id=user.id,
+            expires_at=now() + limits.session_lifetime,
+        )
+        await storage.save_session(session)
+        response.set_cookie(
+            SESSION_COOKIE,
+            session.id,
+            max_age=int(limits.session_lifetime.total_seconds()),
+            httponly=True,
+            secure=True,
+            samesite="lax",
+        )
 
     def guard(inner: ASGIApp) -> ASGIApp:
         # Plain ASGI, so the event stream passes through untouched.
@@ -363,21 +489,7 @@ def add_auth(
         if user is None or known is None or not matches:
             raise HTTPException(401, "E-posta ya da şifre hatalı.")
         attempts.clear(key)
-        # A new id at every sign-in: an id planted beforehand never becomes a session.
-        session = Session(
-            id=f"{secrets.token_urlsafe(32)}.{_password_mark(user)}",
-            user_id=user.id,
-            expires_at=now() + limits.session_lifetime,
-        )
-        await storage.save_session(session)
-        response.set_cookie(
-            SESSION_COOKIE,
-            session.id,
-            max_age=int(limits.session_lifetime.total_seconds()),
-            httponly=True,
-            secure=True,
-            samesite="lax",
-        )
+        await open_session(response, user)
         return {"display_name": user.display_name}
 
     @app.post("/auth/logout", status_code=204)
@@ -449,3 +561,118 @@ def add_auth(
             )
         )
         return {"detail": "Şifreniz değişti. Yeni şifrenizle giriş yapın."}
+
+    async def provider_user(name: str, profile: _Profile) -> User:
+        """The account this provider user signs in to; opened or joined if new."""
+        known = identities.user_of(name, profile.subject)
+        user = await storage.get_user(known) if known else None
+        if user is not None:
+            return user
+        email = profile.email.strip().lower()
+        # Anyone can type any address at a provider; only a proven one opens or
+        # joins an account.
+        if not profile.email_verified or not _EMAIL.fullmatch(email):
+            raise HTTPException(
+                403,
+                "Sağlayıcıdaki e-posta adresiniz doğrulanmamış. "
+                "Önce orada doğrulayın, sonra yeniden deneyin.",
+            )
+        user = await storage.get_user_by_email(email)
+        if user is None:
+            user = User(
+                id=str(uuid.uuid4()),
+                email=email,
+                display_name=profile.display_name.strip()[:100] or email.split("@")[0],
+                email_verified=True,
+            )
+            await storage.save_user(user)
+        elif not user.email_verified:
+            # Nobody proved this address before: whoever registered it may not
+            # be its owner. Dropping the password also ends its sessions.
+            user = user.model_copy(
+                update={"password_hash": None, "email_verified": True}
+            )
+            await storage.save_user(user)
+        identities.link(name, profile.subject, user.id)
+        return user
+
+    def add_provider(name: str, registered: OAuthApp) -> None:
+        provider = _PROVIDERS[name]
+
+        def oauth_client() -> AsyncOAuth2Client:
+            return AsyncOAuth2Client(
+                registered.client_id,
+                registered.client_secret,
+                scope=provider.scope,
+                redirect_uri=f"{base}/auth/{name}/callback",
+                # Both providers document the credentials in the request body.
+                token_endpoint_auth_method="client_secret_post",
+            )
+
+        async def start() -> Response:
+            async with oauth_client() as client:
+                url, state = client.create_authorization_url(
+                    provider.authorize_url, state=secrets.token_urlsafe(32)
+                )
+            response = RedirectResponse(url, status_code=302)
+            # The answer must come back to the browser that started here: the
+            # state is in its cookie and in the provider's redirect.
+            response.set_cookie(
+                OAUTH_STATE_COOKIE,
+                f"{name}.{state}",
+                max_age=_STATE_LIFETIME_SECONDS,
+                path="/",
+                httponly=True,
+                secure=True,
+                samesite="lax",
+            )
+            return response
+
+        async def callback(
+            request: Request, code: str | None = None, state: str | None = None
+        ) -> Response:
+            expected = request.cookies.get(OAUTH_STATE_COOKIE)
+            if (
+                not code
+                or not state
+                or not expected
+                or not secrets.compare_digest(
+                    expected.encode(), f"{name}.{state}".encode()
+                )
+            ):
+                raise HTTPException(400, "Giriş isteği doğrulanamadı. Yeniden deneyin.")
+            try:
+                # The token lives only inside this block and is stored nowhere.
+                async with oauth_client() as client:
+                    await client.fetch_token(
+                        provider.token_url, code=code, grant_type="authorization_code"
+                    )
+                    profile = await provider.profile(client)
+            except (
+                httpx.HTTPError,
+                OAuthError,
+                KeyError,
+                TypeError,
+                ValueError,
+                AttributeError,
+            ) as error:
+                raise HTTPException(
+                    502, "Sağlayıcıdan hesap bilgisi alınamadı. Yeniden deneyin."
+                ) from error
+            user = await provider_user(name, profile)
+            response = RedirectResponse(f"{base}/", status_code=303)
+            await open_session(response, user)
+            response.delete_cookie(
+                OAUTH_STATE_COOKIE,
+                path="/",
+                httponly=True,
+                secure=True,
+                samesite="lax",
+            )
+            return response
+
+        app.add_api_route(f"/auth/{name}", start, methods=["GET"])
+        app.add_api_route(f"/auth/{name}/callback", callback, methods=["GET"])
+
+    for name, registered in providers.items():
+        add_provider(name, registered)
