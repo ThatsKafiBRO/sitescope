@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from sitescope.core.models import AuditResult, Category, Model
 from sitescope.core.urlguard import Reason, check_address, normalize
 from sitescope.ports.storage import AccessLevel, User
-from sitescope.web.api import STORED_DATA
+from sitescope.web.api import MODEL_NOT_OPEN, STORED_DATA, ModelChoice, open_models
 from sitescope.web.auth import current_user
 
 ResultLoader = Callable[[str], Awaitable[AuditResult | None]]
@@ -27,7 +27,7 @@ class AuditChoices(Model):
     categories: list[Category]
     viewport: Literal["mobile", "desktop", "both"]
     pages: int
-    model: Literal["auto", "gemini", "claude"]
+    model: ModelChoice
 
 
 def _anonymous(request: Request) -> AccessLevel | None:
@@ -127,6 +127,8 @@ _GUARD_ERRORS: dict[Reason, str] = {
 # address is written. The adapters check the resolved address on every request.
 _PUBLIC_IP = "1.1.1.1"
 
+# The name the fix plan is stored under in a result's AI outputs.
+_FIX_PLAN = "fix_plan"
 # For results stored before the reason was kept per page.
 _SKIPPED_REASON = "Sayfa açılamadı; denetim dışında bırakıldı."
 
@@ -178,11 +180,10 @@ def _open_choices(
     level: AccessLevel | None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """The views and models the account may choose; both and the models need sign-in."""
+    models: dict[str, str] = {key: _MODEL_NAMES[key] for key in open_models(level)}
     if level is None:
-        return {k: v for k, v in _VIEWPORT_NAMES.items() if k != "both"}, {}
-    if level == "standard":
-        return _VIEWPORT_NAMES, {k: v for k, v in _MODEL_NAMES.items() if k != "claude"}
-    return _VIEWPORT_NAMES, _MODEL_NAMES
+        return {k: v for k, v in _VIEWPORT_NAMES.items() if k != "both"}, models
+    return _VIEWPORT_NAMES, models
 
 
 def _add_form(app: FastAPI, form: AuditForm) -> None:
@@ -255,7 +256,7 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
             who = "Giriş yapmadan" if level is None else "Standart üyede"
             errors["pages"] = f"{who} en fazla {limit} sayfa denetlenebilir."
         if values["model"] != "auto" and values["model"] not in models:
-            errors["model"] = "Bu model seçeneği hesabınıza açık değil."
+            errors["model"] = MODEL_NOT_OPEN
 
         if errors:
             return show(request, values, errors)
@@ -355,6 +356,9 @@ def add_pages(
             result,
             page_scores={page.url: page for page in result.scorecard.pages},
             skipped_reason=_SKIPPED_REASON,
+            plan=result.ai_outputs.get(_FIX_PLAN),
+            # What fixing a whole rule wins back; the plan is ordered by it.
+            gains={r.rule_id: r.weight - r.score for r in result.scorecard.rules},
             # A partial audit names its scope instead of showing a site total.
             scope=", ".join(_CATEGORY_NAMES[c] for c in chosen) if partial else None,
         )

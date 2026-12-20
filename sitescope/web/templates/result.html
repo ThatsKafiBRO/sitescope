@@ -65,4 +65,39 @@
     </tbody>
   </table>
 </section>
+
+{% if plan and (plan["items"] or plan["meta_descriptions"]) %}
+{# The plan is a model's answer about audited pages: printed escaped, never marked safe. #}
+<section aria-labelledby="plan-baslik" class="mt-8">
+  <h2 id="plan-baslik" class="text-xl font-semibold">Düzeltme planı</h2>
+  <p class="mt-2 text-slate-700">Yapay zekâ önerisidir; sıra, her kuralın geri kazandırabileceği puana göredir. Örnek kodu kopyalamak için alanını seçin.</p>
+  {% if plan["items"] %}
+  <ol class="mt-3 space-y-3">
+    {% for item in plan["items"] %}
+    <li class="rounded-lg border border-slate-300 bg-white p-6">
+      <h3 class="text-lg font-semibold">{{ item.priority }}. {{ item.title }}</h3>
+      <p class="mt-1 text-sm text-slate-700">Kural: {{ item.rule_id }}{% if item.rule_id in gains %} · Beklenen kazanç: en çok {{ gains[item.rule_id] | number }} puan{% endif %}</p>
+      <p class="mt-2">{{ item.steps }}</p>
+      {% if item.example_code %}
+      {# A read-only field: selecting it selects exactly the code, without a script. #}
+      <label for="plan-kod-{{ loop.index }}" class="mt-3 block font-semibold">Örnek kod</label>
+      <textarea id="plan-kod-{{ loop.index }}" readonly wrap="off" spellcheck="false" rows="{{ item.example_code.splitlines() | length }}" class="mt-1 block w-full rounded border border-slate-400 bg-slate-100 px-3 py-2 text-sm">{{ item.example_code }}</textarea>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  {% if plan["meta_descriptions"] %}
+  <h3 class="mt-6 text-lg font-semibold">Önerilen meta açıklamaları</h3>
+  <ul class="mt-3 space-y-3">
+    {% for suggestion in plan["meta_descriptions"] %}
+    <li>
+      <p class="break-all text-sm text-slate-700">Sayfa: {{ suggestion.url }}</p>
+      <p>{{ suggestion.description }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}
