@@ -12,7 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
 from sitescope.adapters.storage import MemoryStorage
-from sitescope.app.tasks.content_review import ContentReviewInput
+from sitescope.app.tasks.content_review import ContentReviewGroupInput
 from sitescope.config import Settings
 from sitescope.main import build_app
 from sitescope.ports.llm import LLMTask
@@ -47,8 +47,10 @@ class Reader:
 
     async def run[T: BaseModel](self, task: LLMTask[T]) -> T:
         if task.name == "content_review":
-            given = ContentReviewInput.model_validate_json(task.content)
-            self.texts[given.url] = given.text
+            group = ContentReviewGroupInput.model_validate_json(task.content)
+            self.texts.update({page.url: page.text for page in group.pages})
+            reviews = [EMPTY_ANSWERS[task.name] for _ in group.pages]
+            return task.output_model.model_validate({"reviews": reviews})
         return task.output_model.model_validate(EMPTY_ANSWERS[task.name])
 
 

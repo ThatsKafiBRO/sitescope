@@ -1,4 +1,5 @@
-"""Audit pipeline: discovery, pages collected in order, page rules, then site rules.
+"""Audit pipeline: discovery, pages collected in order, page rules, site rules, then
+the AI step.
 
 | Situation | Outcome |
 |---|---|
@@ -9,6 +10,11 @@
 | One rule raises | that rule is marked "error"; the others go on |
 | The audit time limit passes | the pages not yet opened are skipped and marked |
 | No AI answer for a page | its AI rules are not applicable; the others go on |
+| The AI step fails, or the time limit passed before it | every AI rule is not applicable |
+
+The AI is asked once, after the site rules, about every collected page together: the
+reviewer sends the pages in groups, so the calls of an audit do not grow with each
+page and a free quota counted in requests lasts for more audits.
 
 Scope narrows collection, because every rule declares the data it needs:
 
@@ -24,7 +30,7 @@ import time
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 from urllib.parse import urljoin
 
@@ -99,15 +105,20 @@ class SiteAudit:
 
 
 OnPage = Callable[[PageOutcome], Awaitable[None]]
+# Awaited with each site rule result and, later, each AI rule result of a page.
+OnRule = Callable[[RuleResult], Awaitable[None]]
 # Probes the internal links of the collected pages; wired in the composition root.
 LinkChecker = Callable[[Sequence[PageSnapshot]], Awaitable[list[LinkCheck]]]
 
 # Probes the site once over plain HTTP, from its start address; wired there too.
 SiteProber = Callable[[str], Awaitable[Probes]]
 
-# Asks the AI about one collected page: its answers keyed by task name, a task
-# without an answer left out. Wired in the composition root like the two above.
-PageReviewer = Callable[[PageSnapshot], Awaitable[Mapping[str, JsonValue]]]
+# Asks the AI about the collected pages together: for each page, in the same order,
+# its answers keyed by task name, a task without an answer left out. Wired in the
+# composition root like the two above.
+SiteReviewer = Callable[
+    [Sequence[PageSnapshot]], Awaitable[Sequence[Mapping[str, JsonValue]]]
+]
 
 ViewportChoice = Literal["mobile", "desktop", "both"]
 
@@ -161,11 +172,12 @@ async def audit_site(
     max_text_bytes: int,
     params: Mapping[str, Mapping[str, JsonValue]] = _NO_PARAMS,
     on_page: OnPage | None = None,
+    on_rule: OnRule | None = None,
     viewport: Viewport = "mobile",
     perflab: PerfLab | None = None,
     check_links: LinkChecker | None = None,
     probe: SiteProber | None = None,
-    review: PageReviewer | None = None,
+    review: SiteReviewer | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     previous: list[str] | None = None,
@@ -173,14 +185,16 @@ async def audit_site(
     """Discover the pages, open them one by one and judge each as it arrives.
 
     Page rules run right after their page is collected and ``on_page`` is awaited with
-    the outcome; site rules run once after the last page. Only what the rules of the
+    the outcome; site rules run once after the last page and ``on_rule`` is awaited
+    with each result. Only what the rules of the
     selected categories need is collected, as in the module table: ``perflab`` measures
     the planned pages in the chosen viewport, which is also the screen the pages open
     in and what the mobile rule is told, and ``check_links`` probes the internal
     links and ``probe`` asks the site its three questions only when a selected rule
-    reads them. ``review`` asks the AI about each collected page before its rules
-    run, again only when a selected rule reads the answers; they reach the rules in
-    the context. ``max_text_bytes`` bounds robots.txt and
+    reads them. ``review`` asks the AI about the collected pages once the site rules
+    are done, again only when a selected rule reads the answers; they reach the AI
+    rules in the context, and ``on_rule`` is awaited with each of their results,
+    which join the page's outcome. ``max_text_bytes`` bounds robots.txt and
     each sitemap. Once ``time_limit_seconds`` have passed no further page is opened.
     ``previous`` is the page list kept from the site's first audit; it is audited
     again instead of a newly discovered one.
@@ -191,6 +205,9 @@ async def audit_site(
     categories = list(categories)
     needs = registry.needs_for(categories)
     page_rules = registry.select(categories, "page")
+    # The AI rules wait for the answers; a page is first judged by its code rules.
+    ai_rules = [rule for rule in page_rules if Need.LLM in rule.needs]
+    code_rules = [rule for rule in page_rules if Need.LLM not in rule.needs]
     site_rules = registry.select(categories, "site")
     site = normalize(start_url)
     started = clock()
@@ -281,21 +298,11 @@ async def audit_site(
                     robots_txt_found=robots_txt_found,
                     pagespeed=pagespeed,
                 )
-                # shortcut: asked page by page, two calls a page; group the pages into
-                # fewer calls when the AI step moves behind the site rules.
-                ai = None
-                # Out of time, the page keeps its code rules and asks no model.
-                if (
-                    review
-                    and Need.LLM in needs
-                    and not _out_of_time(time_limit_seconds, clock() - started)
-                ):
-                    ai = await _review(review, page)
                 outcome = PageOutcome(
                     url=url,
                     results=[
-                        await _evaluate(rule, snapshot, page, params, ai)
-                        for rule in page_rules
+                        await _evaluate(rule, snapshot, page, params)
+                        for rule in code_rules
                     ],
                     notes=tuple(_NOTES[note] for note in page.notes),
                 )
@@ -313,13 +320,35 @@ async def audit_site(
         )
     if probe and Need.PROBES in needs:
         snapshot = snapshot.model_copy(update={"probes": await probe(site.start_url)})
+    site_results = []
+    for rule in site_rules:
+        site_results.append(result := await _evaluate(rule, snapshot, None, params))
+        if on_rule:
+            await on_rule(result)
+
+    if ai_rules:
+        answers = None
+        # Out of time, the pages keep their code rules and no model is asked.
+        if review and not _out_of_time(time_limit_seconds, clock() - started):
+            answers = await _review(review, collected)
+        ai = dict(zip((page.url for page in collected), answers or [], strict=False))
+        by_url = {page.url: page for page in collected}
+        order = [rule.id for rule in page_rules]
+        for number, outcome in enumerate(outcomes):
+            if outcome.url not in by_url:
+                continue
+            results = list(outcome.results)
+            for rule in ai_rules:
+                result = await _evaluate(
+                    rule, snapshot, by_url[outcome.url], params, ai.get(outcome.url)
+                )
+                results.append(result)
+                if on_rule:
+                    await on_rule(result)
+            results.sort(key=lambda result: order.index(result.rule_id))
+            outcomes[number] = replace(outcome, results=results)
     return SiteAudit(
-        plan=plan,
-        snapshot=snapshot,
-        pages=outcomes,
-        site_results=[
-            await _evaluate(rule, snapshot, None, params) for rule in site_rules
-        ],
+        plan=plan, snapshot=snapshot, pages=outcomes, site_results=site_results
     )
 
 
@@ -391,13 +420,13 @@ async def run_rules(
 
 
 async def _review(
-    review: PageReviewer, page: PageSnapshot
-) -> Mapping[str, JsonValue] | None:
+    review: SiteReviewer, pages: Sequence[PageSnapshot]
+) -> Sequence[Mapping[str, JsonValue]] | None:
     try:
-        return await review(page)
+        return await review(pages)
     except Exception as exc:  # noqa: BLE001 - a failing AI step must not stop the audit
         # The type only: the message may quote page text.
-        logger.error("AI review failed with %s: url=%s", type(exc).__name__, page.url)
+        logger.error("AI review failed with %s", type(exc).__name__)
         return None
 
 
