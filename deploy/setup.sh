@@ -34,6 +34,10 @@ SA_EMAIL="${SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com"
 SQL_CONNECTION="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
 # Secret name = environment variable the application reads it from.
 KEY_SECRETS="GEMINI_API_KEY ANTHROPIC_API_KEY PAGESPEED_API_KEY"
+# Sign-in, mail and the allowlist (deploy/settings.md): known only once the service has
+# an address, so they are usually created by hand and bound by "setup.sh deploy".
+KEY_SECRETS="$KEY_SECRETS PUBLIC_URL ALLOWLIST SMTP_USERNAME SMTP_PASSWORD"
+KEY_SECRETS="$KEY_SECRETS GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET"
 
 gcloud config set project "$PROJECT_ID"
 

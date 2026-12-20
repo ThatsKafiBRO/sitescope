@@ -422,7 +422,9 @@ def add_auth(
                     scope, receive, send
                 )
                 return
-            user = await session_user(request)
+            # Kept when the server marked the request already: the state is the
+            # application's own, no client can write it.
+            user = current_user(request) or await session_user(request)
             if (
                 unsafe
                 and user is not None

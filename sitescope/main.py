@@ -21,6 +21,7 @@ from sitescope.adapters.llm.claude import ClaudeClient
 from sitescope.adapters.llm.fallback import select_client
 from sitescope.adapters.llm.gemini import GeminiClient
 from sitescope.adapters.llm.off import OffClient
+from sitescope.adapters.mail import ConsoleMailer, SmtpMailer
 from sitescope.adapters.report import markdown as report_markdown
 from sitescope.adapters.report import pdf as report_pdf
 from sitescope.adapters.storage import SqlStorage
@@ -41,7 +42,7 @@ from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
 from sitescope.app.tasks import fix_plan
 from sitescope.app.tasks.page_review import review_pages
 from sitescope.app.tasks.validation import ValidatedClient
-from sitescope.config import Settings
+from sitescope.config import LOCAL_URL, Settings
 from sitescope.core.models import (
     AuditRequest,
     AuditResult,
@@ -58,11 +59,12 @@ from sitescope.core.urlguard import normalize
 from sitescope.ports.browser import Browser, BrowserSession
 from sitescope.ports.http import Http
 from sitescope.ports.llm import LLMClient
+from sitescope.ports.mailer import Mailer
 from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.api import AuditStatus, ModelChoice, Reports, add_api
-from sitescope.web.auth import current_user
+from sitescope.web.auth import OAuthApp, add_auth, current_user
 from sitescope.web.events import AuditEvents, add_events
-from sitescope.web.pages import AuditChoices, AuditForm, add_pages
+from sitescope.web.pages import AccountPages, AuditChoices, AuditForm, add_pages
 
 # The architecture document names a page size limit without a value.
 # TODO: move to the settings once the limit is decided.
@@ -557,6 +559,34 @@ async def audit_once(
     return await fix_plan.add_plan(llm, result, audit.snapshot.pages)
 
 
+def build_providers(settings: Settings) -> dict[str, OAuthApp]:
+    """The sign-in providers the settings hold both credentials of."""
+    registered = {
+        "github": (settings.github_client_id, settings.github_client_secret),
+        "google": (settings.google_client_id, settings.google_client_secret),
+    }
+    return {
+        name: OAuthApp(client_id, secret.get_secret_value())
+        for name, (client_id, secret) in registered.items()
+        if client_id and secret.get_secret_value()
+    }
+
+
+def build_mailer(settings: Settings) -> Mailer | None:
+    """SMTP when an account is set. Without one only the local application prints
+    its mails: printed on a published one, their tokens would sit in its log."""
+    password = settings.smtp_password.get_secret_value()
+    if settings.smtp_username and password:
+        return SmtpMailer(
+            host=settings.smtp_host,
+            port=settings.smtp_port,
+            username=settings.smtp_username,
+            password=password,
+            sender=f"SiteScope <{settings.smtp_username}>",
+        )
+    return ConsoleMailer() if settings.public_url == LOCAL_URL else None
+
+
 def build_app(
     settings: Settings | None = None,
     *,
@@ -670,6 +700,14 @@ def build_app(
         markdown=report_markdown.render,
         pdf=partial(report_pdf.render, print_pdf=line.render_pdf),
     )
+    providers = build_providers(settings)
+    add_auth(
+        app,
+        storage,
+        mailer=build_mailer(settings),
+        public_url=settings.public_url,
+        providers=providers,
+    )
     views = add_api(app, line, storage, events, admit, level_of, reports)
     add_events(app, events)
 
@@ -703,10 +741,10 @@ def build_app(
         # Done without a stored result: the audit was deleted afterwards.
         return status is not None and status.status != "done"
 
-    # The account pages wait for the sign-in endpoints, which are not wired yet.
     add_pages(
         app,
         storage.get_audit,
+        account=AccountPages(sites_left=quotas.sites_left, providers=list(providers)),
         form=AuditForm(
             start=start_from_form,
             max_pages_anonymous=settings.max_pages_anonymous,
