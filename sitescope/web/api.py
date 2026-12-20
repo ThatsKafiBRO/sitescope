@@ -6,6 +6,7 @@ a site's history are for the account that started the audits; everyone else gets
 the 404 of an audit that does not exist, so the answer tells nothing.
 """
 
+from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -67,8 +68,17 @@ class Audits(Protocol):
         ...
 
 
+# Counts an audit that is about to start for the account (None: a visitor), the
+# site's host and the client's address; raises the refusal when the quota is used up.
+Admit = Callable[[User | None, str, str], Awaitable[None]]
+
+
 def add_api(
-    app: FastAPI, audits: Audits, storage: Storage, events: AuditEvents
+    app: FastAPI,
+    audits: Audits,
+    storage: Storage,
+    events: AuditEvents,
+    admit: Admit | None = None,
 ) -> None:
     """Add the JSON endpoints to the application."""
     # Audit id -> the account that started it; None for a visitor.
@@ -106,12 +116,16 @@ def add_api(
     @app.post("/api/audits", status_code=202)
     async def start_audit(request: AuditRequest, http: Request) -> AuditView:
         try:
-            normalize(request.url)
+            site = normalize(request.url)
         except ValueError as error:
             raise HTTPException(status_code=422, detail="Adres geçersiz.") from error
         user = current_user(http)
         if user is not None and user.id in closed:
             raise HTTPException(status_code=401, detail=_SIGN_IN)
+        if admit is not None:
+            # Not the forwarded headers: a client can write them itself.
+            address = http.client.host if http.client else "unknown"
+            await admit(user, site.host, address)
         audit_id = await audits.start(request)
         owners[audit_id] = user.id if user else None
         return await view(audit_id)

@@ -8,13 +8,14 @@ from functools import partial
 from importlib.metadata import version
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.storage import SqlStorage
 from sitescope.app.jobs import JobManager
 from sitescope.app.pipeline import AuditFailed, PageOutcome, audit_site, run_rules
+from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
@@ -31,7 +32,7 @@ from sitescope.core.scoring import build_scorecard
 from sitescope.core.urlguard import normalize
 from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
-from sitescope.ports.storage import Storage
+from sitescope.ports.storage import Storage, User
 from sitescope.web.api import AuditStatus, add_api
 from sitescope.web.events import AuditEvents, add_events
 
@@ -252,9 +253,25 @@ def build_app(
         # Until accounts exist every request is an anonymous one.
         max_pages=settings.max_pages_anonymous,
     )
+    quotas = Quotas(
+        storage,
+        limits=QuotaLimits(
+            max_pages_anonymous=settings.max_pages_anonymous,
+            max_pages_member=settings.max_pages_member,
+        ),
+    )
+
+    async def admit(user: User | None, host: str, ip: str) -> None:
+        try:
+            await quotas.start(user, host, ip=ip)
+        except QuotaExceeded as error:
+            raise HTTPException(status_code=429, detail=str(error)) from error
+        except AuditFailed as error:  # the address of the account is not verified
+            raise HTTPException(status_code=403, detail=str(error)) from error
+
     app = FastAPI(title="SiteScope", lifespan=lifespan)
     app.state.settings = settings
     app.state.events = events
-    add_api(app, line, storage, events)
+    add_api(app, line, storage, events, admit)
     add_events(app, events)
     return app
