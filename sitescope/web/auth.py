@@ -270,9 +270,9 @@ def _utc_now() -> datetime:
 
 
 def _client_address(request: Request) -> str:
-    # Behind a proxy this is the visitor only when the server is started to
-    # trust the proxy's forwarded headers; they are not read here, a client can
-    # write them itself.
+    # Behind a proxy this is the visitor only when the application is set to read
+    # the address the proxy added; the forwarded headers are not read here, a
+    # client can write them itself.
     return request.client.host if request.client else "unknown"
 
 
