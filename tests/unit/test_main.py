@@ -83,6 +83,57 @@ def test_a_second_audit_of_a_site_within_ten_minutes_fails_with_the_explanation(
     assert "Bu site son 10 dakika içinde tarandı" in body["error"]
 
 
+class CountingBrowser(FakeBrowser):
+    """The recorded sites; counts the pages it is asked to open."""
+
+    def __init__(self) -> None:
+        super().__init__(SNAPSHOTS)
+        self.visits = 0
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        self.visits += 1
+        return await super().snapshot(session, url)
+
+
+def test_the_same_audit_within_the_hour_is_answered_from_the_cache() -> None:
+    browser = CountingBrowser()
+    storage = MemoryStorage()
+    app = build_app(
+        Settings(_env_file=None),
+        browser=browser,
+        http=FakeHttp({}),
+        storage=storage,
+    )
+    wide = {
+        "url": "http://multipage.test",
+        "categories": ["A", "B"],
+        "viewport": "mobile",
+    }
+
+    def audit(client: TestClient, request: dict[str, object]) -> str:
+        audit_id: str = client.post("/api/audits", json=request).json()["id"]
+        client.get(f"/api/audits/{audit_id}/events")  # ends when the audit does
+        assert client.get(f"/api/audits/{audit_id}").json()["status"] == "done"
+        return audit_id
+
+    with TestClient(app) as client:
+        first_id = audit(client, wide)
+        visits = browser.visits
+        again_id = audit(client, wide)
+        narrow_id = audit(client, {**wide, "categories": ["A"]})
+
+    assert visits > 0
+    assert browser.visits == visits  # the site was not opened again
+    first = asyncio.run(storage.get_audit(first_id))
+    again = asyncio.run(storage.get_audit(again_id))
+    narrow = asyncio.run(storage.get_audit(narrow_id))
+    assert first is not None and again is not None and narrow is not None
+    assert again.scorecard == first.scorecard
+    # The narrower request is cut out of the wider result.
+    assert narrow.request.categories == ["A"]
+    assert [score.category for score in narrow.scorecard.categories] == ["A"]
+
+
 class SlowBrowser(FakeBrowser):
     """The recorded sites; every visit takes ten seconds of the fake clock."""
 
@@ -217,8 +268,10 @@ def test_the_application_serves_the_pages_and_audits_from_the_home_page_form() -
         # Ends when the audit does.
         assert client.get(f"/api/audits/{first_id}/events").status_code == 200
         result = client.get(first)
-        # The same site again within ten minutes: this audit fails.
-        second = client.post("/", data=FORM).headers["location"]
+        # The same site again within ten minutes, in the view nothing is cached for:
+        # this audit fails.
+        other_view = {**FORM, "viewport": "desktop"}
+        second = client.post("/", data=other_view).headers["location"]
         second_id = second.removeprefix("/a/")
         assert client.get(f"/api/audits/{second_id}/events").status_code == 200
         failed = client.get(second)

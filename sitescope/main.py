@@ -15,6 +15,7 @@ from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.http.probes import CertificateCheck, check_links, run_probes
 from sitescope.adapters.storage import SqlStorage
+from sitescope.app.cache import AuditCache, CacheKey
 from sitescope.app.jobs import JobManager
 from sitescope.app.pipeline import (
     AuditFailed,
@@ -25,7 +26,7 @@ from sitescope.app.pipeline import (
     run_rules,
 )
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
-from sitescope.app.rate_limit import SiteRateLimit
+from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
 from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
@@ -137,6 +138,15 @@ class AuditLine:
     jobs: JobManager = field(default_factory=JobManager)
     # Groups whose first audit noted the crawl; the second one is the same crawl.
     _crawling: set[str] = field(default_factory=set)
+    _cache: AuditCache = field(init=False)
+    # The page list of the last audit of a start address and page count: the cache
+    # key holds the list, and it is known only after discovery.
+    # shortcut: kept in this process like the cache; read the stored list instead
+    # once storage keeps the page list of a site.
+    _plans: dict[tuple[str, int], tuple[str, ...]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self._cache = AuditCache(self.profile)
 
     async def start(
         self,
@@ -192,13 +202,29 @@ class AuditLine:
         # Before anything is fetched: a site crawled a moment ago is left alone.
         # The two linked audits of both views are one crawl; the line runs them in
         # order, and when the first was refused the second asks and is refused too.
+        # A fresh result for the same choices is given back without a crawl.
+        asked = normalize(request.url)
+        versions = _versions()
+        key = CacheKey(
+            host=asked.host,
+            pages=self._plans.get((asked.start_url, max_pages), ()),
+            categories=frozenset(request.categories),
+            viewport=request.viewport,
+            profile=versions["profile"],
+            engine=versions["engine"],
+        )
         group = request.group_id
         if group in self._crawling:
             self._crawling.discard(group)
+            cached = self._cache.get(key)
         else:
-            await self.site_limit.start(normalize(request.url).host)
-            if group is not None:
+            cached = await cached_or_crawl(
+                key, cache=self._cache, limit=self.site_limit
+            )
+            if group is not None and cached is None:
                 self._crawling.add(group)
+        if cached is not None:
+            return cached.model_copy(update={"request": request})
         publish("step", {"step": "collect"})
         number = 0
 
@@ -251,14 +277,17 @@ class AuditLine:
         results: list[RuleResult] = [
             result for page in audit.pages for result in page.results
         ] + audit.site_results
-        return AuditResult(
+        result = AuditResult(
             request=request,
             site=site,
             plan=audit.plan,
             scorecard=build_scorecard(results, self.profile, site.start_url),
             findings=[finding for result in results for finding in result.findings],
-            versions=_versions(),
+            versions=versions,
         )
+        self._plans[asked.start_url, max_pages] = tuple(audit.plan.pages)
+        self._cache.put(result, results)
+        return result
 
 
 def build_engine(settings: Settings | None = None) -> Engine:
