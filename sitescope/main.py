@@ -33,6 +33,7 @@ from sitescope.app.pipeline import (
 )
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
+from sitescope.app.tasks.page_review import review_page
 from sitescope.app.tasks.validation import ValidatedClient
 from sitescope.config import Settings
 from sitescope.core.models import (
@@ -92,6 +93,7 @@ async def _collect(
     http: Http,
     profile: Profile,
     certificate_valid: CertificateCheck,
+    llm: LLMClient,
     on_page: OnPage | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -115,6 +117,7 @@ async def _collect(
             certificate_valid=certificate_valid,
             max_bytes=_MAX_HTML_BYTES,
         ),
+        review=partial(review_page, llm),
         time_limit_seconds=time_limit_seconds,
         clock=clock,
         previous=previous,
@@ -181,6 +184,11 @@ class AuditLine:
     limits: Callable[[User | None, int | None], tuple[int, float]] | None = None
     clock: Callable[[], float] = time.monotonic
     certificate_valid: CertificateCheck = _no_handshake
+    # The AI client of an account (None: a visitor); without it no audit has AI.
+    # shortcut: the result cache does not tell an audit with AI from one without, so
+    # within the hour either may answer the other; add the client to the cache key
+    # when the AI step gets its own place in the line.
+    llm_for: Callable[[User | None], LLMClient] = lambda user: OffClient()
     jobs: JobManager = field(default_factory=JobManager)
     # Groups whose first audit noted the crawl; the second one is the same crawl.
     _crawling: set[str] = field(default_factory=set)
@@ -212,15 +220,24 @@ class AuditLine:
         audit_id = str(uuid.uuid4())
         self.events.publish(audit_id, "step", {"step": "queued"})
         time_limit = self.time_limit_seconds
+        user = await self.storage.get_user(user_id) if user_id else None
         if self.limits is None:
             pages = min(max_pages or self.max_pages, self.max_pages)
         else:
-            user = await self.storage.get_user(user_id) if user_id else None
             pages, time_limit = self.limits(user, max_pages)
         # Before the job: its status changes are noted on this row.
         await self.storage.begin_audit(audit_id, user_id, request)
         await self.jobs.submit(
-            audit_id, partial(self._run, audit_id, request, user_id, pages, time_limit)
+            audit_id,
+            partial(
+                self._run,
+                audit_id,
+                request,
+                user_id,
+                pages,
+                time_limit,
+                self.llm_for(user),
+            ),
         )
         return audit_id
 
@@ -245,6 +262,7 @@ class AuditLine:
         user_id: str | None,
         max_pages: int,
         time_limit: float | None,
+        llm: LLMClient,
     ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
@@ -256,7 +274,7 @@ class AuditLine:
             # A list kept for another start address of the site is not this audit's.
             previous = kept if kept and kept[0] == asked.start_url else None
             result = await self._audit(
-                request, publish, max_pages, time_limit, previous
+                request, publish, max_pages, time_limit, llm, previous
             )
             publish("step", {"step": "save"})
             await self.storage.save_audit(audit_id, user_id, result)
@@ -280,6 +298,7 @@ class AuditLine:
         publish: Callable[..., None],
         max_pages: int,
         time_limit: float | None,
+        llm: LLMClient,
         previous: list[str] | None = None,
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
@@ -334,6 +353,7 @@ class AuditLine:
             http=self.http,
             profile=self.profile,
             certificate_valid=self.certificate_valid,
+            llm=llm,
             on_page=on_page,
             time_limit_seconds=time_limit,
             clock=self.clock,
@@ -429,6 +449,7 @@ async def audit_once(
             http=http,
             profile=profile,
             certificate_valid=http.certificate_valid,
+            llm=build_llm(settings),
         )
     finally:
         await browser.close()
@@ -443,6 +464,7 @@ def build_app(
     storage: Storage | None = None,
     site_limit: SiteRateLimit | None = None,
     certificate_valid: CertificateCheck | None = None,
+    llm: LLMClient | None = None,
 ) -> FastAPI:
     """Build the web application; tests pass their fakes in place of the adapters."""
     settings = settings or Settings()
@@ -490,6 +512,12 @@ def build_app(
             max_pages_member=settings.max_pages_member,
         ),
     )
+    # A client given by a test stands in for the model at both account levels.
+    by_level: dict[str, LLMClient] = {
+        "anonymous": OffClient(),  # no AI without a session
+        "standard": llm or build_llm(settings),
+        "privileged": llm or build_llm(settings, privileged=True),
+    }
     line = AuditLine(
         jobs=JobManager(on_change=note_status),
         browser=browser,
@@ -506,6 +534,7 @@ def build_app(
             cap=settings.member_audit_timeout_seconds,
         ),
         limits=partial(audit_limits, settings, quotas),
+        llm_for=lambda user: by_level[quotas.level(user)],
     )
 
     async def admit(user: User | None, host: str, ip: str) -> None:
@@ -519,15 +548,8 @@ def build_app(
     app = FastAPI(title="SiteScope", lifespan=lifespan)
     app.state.settings = settings
     app.state.events = events
-    # The AI steps are not in the line yet; they take their client from here.
-    app.state.llm = build_llm(settings)
-    with_access = build_llm(settings, privileged=True)
-    by_level: dict[str, LLMClient] = {
-        "anonymous": OffClient(),  # no AI without a session
-        "standard": app.state.llm,
-        "privileged": with_access,
-    }
-    app.state.llm_for = lambda user: by_level[quotas.level(user)]
+    app.state.llm = by_level["standard"]
+    app.state.llm_for = line.llm_for
     add_api(app, line, storage, events, admit)
     add_events(app, events)
 
