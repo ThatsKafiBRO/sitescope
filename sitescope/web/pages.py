@@ -28,6 +28,8 @@ _SEVERITY_NAMES = {
     "moderate": "Orta",
     "minor": "Düşük",
 }
+# The result keeps no reason per page; an unopened page is the only way a planned page is left out.
+_SKIPPED_REASON = "Sayfa açılamadı; denetim dışında bırakıldı."
 
 
 def _number(value: float) -> str:
@@ -53,6 +55,9 @@ def add_pages(app: FastAPI, load_result: ResultLoader) -> None:
             "result.html",
             {
                 "result": result,
+                "audit_id": audit_id,
+                "page_scores": {page.url: page for page in result.scorecard.pages},
+                "skipped_reason": _SKIPPED_REASON,
                 "category_names": _CATEGORY_NAMES,
                 "severity_names": _SEVERITY_NAMES,
             },
