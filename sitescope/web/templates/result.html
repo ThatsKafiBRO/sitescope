@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% set card = result.scorecard %}
+{% block title %}{{ result.site.host }} denetim sonucu – SiteScope{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold break-words">{{ result.site.host }} denetim sonucu</h1>
+<p class="mt-2 text-slate-700">
+  Kapsam:
+  {% for category in result.request.categories %}{{ category_names[category] }}{{ ", " if not loop.last }}{% endfor %}
+  · {{ card.pages | length }} sayfa
+</p>
+
+<section aria-labelledby="toplam-baslik" class="mt-8 rounded-lg border border-slate-300 bg-white p-6">
+  <h2 id="toplam-baslik" class="text-xl font-semibold">Toplam puan</h2>
+  <p class="mt-2 text-5xl font-bold">{{ card.score | number }} / {{ card.max_score | number }}</p>
+  <p class="mt-2 text-slate-700">Uygulanamayan kuralların ağırlığı en yüksek puandan düşülür.</p>
+</section>
+
+<section aria-labelledby="kategori-baslik" class="mt-8">
+  <h2 id="kategori-baslik" class="text-xl font-semibold">Kategori puanları</h2>
+  <table class="mt-3 w-full border border-slate-300 bg-white text-left">
+    <thead>
+      <tr class="border-b border-slate-300">
+        <th scope="col" class="px-4 py-2">Kategori</th>
+        <th scope="col" class="px-4 py-2">Puan</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for category in card.categories %}
+      <tr class="border-b border-slate-200">
+        <th scope="row" class="px-4 py-2 font-normal">{{ category_names[category.category] }}</th>
+        <td class="px-4 py-2">{{ category.score | number }} / {{ category.max_score | number }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section aria-labelledby="kural-baslik" class="mt-8">
+  <h2 id="kural-baslik" class="text-xl font-semibold">Kurallar</h2>
+  <ul class="mt-3 space-y-4">
+    {% for rule in card.rules %}
+    <li class="rounded-lg border border-slate-300 bg-white p-4">
+      <h3 class="text-lg font-semibold">
+        {{ rule.rule_id }}
+        <span class="font-normal text-slate-700">· {{ category_names[rule.rule_id[0]] }}</span>
+      </h3>
+      {% if rule.status == "scored" %}
+      <p class="mt-1">Oran %{{ (rule.ratio * 100) | number }} × ağırlık {{ rule.weight | number }} = {{ rule.score | number }} puan</p>
+      {% elif rule.status == "not_applicable" %}
+      <p class="mt-1">Uygulanamaz: {{ rule.weight | number }} puanlık ağırlığı en yüksek puandan düşüldü.</p>
+      {% else %}
+      <p class="mt-1">Hata: kural çalıştırılamadı; {{ rule.weight | number }} puanlık ağırlığı en yüksek puandan düşüldü.</p>
+      {% endif %}
+      {% set findings = result.findings | selectattr("rule_id", "equalto", rule.rule_id) | list %}
+      {% if findings %}
+      <ul class="mt-3 space-y-3 border-t border-slate-200 pt-3">
+        {% for finding in findings %}
+        <li>
+          <p><strong>{{ severity_names[finding.severity] }}:</strong> {{ finding.message }}</p>
+          <p class="break-all text-sm text-slate-700">
+            Sayfa: {{ finding.page_url }}
+            {% if finding.selector %}· Seçici: <code>{{ finding.selector }}</code>{% endif %}
+            {% if finding.header %}· Başlık: <code>{{ finding.header }}</code>{% endif %}
+            {% if finding.resource_url %}· Kaynak: {{ finding.resource_url }}{% endif %}
+          </p>
+          {% if finding.snippet %}
+          <pre class="mt-1 overflow-x-auto rounded bg-slate-100 p-2 text-sm"><code>{{ finding.snippet }}</code></pre>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

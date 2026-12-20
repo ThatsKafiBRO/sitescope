@@ -56,6 +56,7 @@ dev = [
     "import-linter>=2.17",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
+    "pytailwindcss>=0.4.2",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",

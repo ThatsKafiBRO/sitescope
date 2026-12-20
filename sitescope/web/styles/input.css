@@ -1,0 +1,28 @@
+/* Only the configured template paths are scanned for class names. */
+@import "tailwindcss" source(none);
+@config "../../../tailwind.config.js";
+
+@layer base {
+  /* Every focusable element shows the same clearly visible focus ring. */
+  :focus-visible {
+    outline: 3px solid var(--color-blue-700);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Off screen until it receives keyboard focus. */
+  .skip-link {
+    position: absolute;
+    left: 0.5rem;
+    top: -4rem;
+    padding: 0.5rem 1rem;
+    background-color: var(--color-white);
+    color: var(--color-blue-800);
+    font-weight: 600;
+  }
+
+  .skip-link:focus {
+    top: 0.5rem;
+  }
+}
