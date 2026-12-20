@@ -1,16 +1,53 @@
 """Server-rendered pages: a Jinja shell filled from an audit result."""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from sitescope.core.models import AuditResult
+from sitescope.core.models import AuditResult, Category, Model
+from sitescope.core.urlguard import Reason, check_address, normalize
+from sitescope.ports.storage import AccessLevel
 
 ResultLoader = Callable[[str], Awaitable[AuditResult | None]]
+
+
+class AuditChoices(Model):
+    """A checked audit form."""
+
+    url: str
+    categories: list[Category]
+    viewport: Literal["mobile", "desktop", "both"]
+    pages: int
+    model: Literal["auto", "gemini", "claude"]
+
+
+def _anonymous(request: Request) -> AccessLevel | None:
+    return None
+
+
+@dataclass(frozen=True)
+class AuditForm:
+    """What the home page form needs; wired in the composition root."""
+
+    start: Callable[[AuditChoices], Awaitable[str]]  # returns the new audit's id
+    max_pages_anonymous: int
+    max_pages_member: int
+    allow_private_hosts: bool = False
+    # None is a visitor who has not signed in.
+    account_level: Callable[[Request], AccessLevel | None] = _anonymous
+
+    def page_limit(self, level: AccessLevel | None) -> int | None:
+        if level is None:
+            return self.max_pages_anonymous
+        return self.max_pages_member if level == "standard" else None
+
 
 _HERE = Path(__file__).parent
 _SAMPLE_RESULT = _HERE.parents[1] / "tests" / "fixtures" / "sample_audit_result.json"
@@ -28,6 +65,43 @@ _SEVERITY_NAMES = {
     "moderate": "Orta",
     "minor": "Düşük",
 }
+_VIEWPORT_NAMES = {
+    "mobile": "Mobil",
+    "desktop": "Masaüstü",
+    "both": "İkisi birden",
+}
+_MODEL_NAMES = {"auto": "Otomatik", "gemini": "Gemini", "claude": "Claude"}
+
+_BAD_ADDRESS = "Adres geçersiz."
+# Keyed by the messages of urlguard.normalize; an unknown one falls back to _BAD_ADDRESS.
+_NORMALIZE_ERRORS = {
+    "only http and https addresses are accepted": (
+        "Yalnızca http ve https adresleri kabul edilir."
+    ),
+    "addresses with user information are not accepted": (
+        "Kullanıcı adı ya da şifre içeren adresler kabul edilmez."
+    ),
+    "the host name has characters that are not accepted": (
+        "Alan adında kabul edilmeyen karakterler var."
+    ),
+    "the address has no valid host name": "Adreste geçerli bir alan adı yok.",
+}
+_GUARD_ERRORS: dict[Reason, str] = {
+    "scheme": "Yalnızca http ve https adresleri kabul edilir.",
+    "port": "Yalnızca 80 ve 443 numaralı kapılardaki adresler denetlenebilir.",
+    "empty_host": "Adreste geçerli bir alan adı yok.",
+    "userinfo": "Kullanıcı adı ya da şifre içeren adresler kabul edilmez.",
+    "invalid_host": "Adreste geçerli bir alan adı yok.",
+    "ip_literal_host": "IP adresiyle yazılmış adresler denetlenemez; alan adını yazın.",
+    "metadata": "Bulut yönetim adresi denetlenemez.",
+    "embedded_ipv4": "Bu adres iç ağa işaret ediyor; denetlenemez.",
+    "private_ip": "Bu adres iç ağa işaret ediyor; denetlenemez.",
+    "invalid_ip": _BAD_ADDRESS,
+}
+# The form does not resolve names: a public stand-in leaves only the checks on how the
+# address is written. The adapters check the resolved address on every request.
+_PUBLIC_IP = "1.1.1.1"
+
 # The result keeps no reason per page; an unopened page is the only way a planned page is left out.
 _SKIPPED_REASON = "Sayfa açılamadı; denetim dışında bırakıldı."
 
@@ -41,9 +115,119 @@ _templates = Jinja2Templates(directory=_HERE / "templates")
 _templates.env.filters["number"] = _number
 
 
-def add_pages(app: FastAPI, load_result: ResultLoader) -> None:
-    """Add the pages and their static files to the application."""
+def _address_error(url: str, allow_private_hosts: bool) -> str | None:
+    """Why the address cannot be audited, in Turkish; None when it can be tried."""
+    try:
+        parts = urlsplit(normalize(url).start_url)
+    except ValueError as error:
+        return _NORMALIZE_ERRORS.get(str(error), _BAD_ADDRESS)
+    reason = check_address(
+        parts.scheme,
+        parts.hostname or "",
+        parts.port or (443 if parts.scheme == "https" else 80),
+        _PUBLIC_IP,
+        allow_private_hosts=allow_private_hosts,
+    )
+    return _GUARD_ERRORS[reason] if reason else None
+
+
+def _open_choices(
+    level: AccessLevel | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The views and models the account may choose; both and the models need sign-in."""
+    if level is None:
+        return {k: v for k, v in _VIEWPORT_NAMES.items() if k != "both"}, {}
+    if level == "standard":
+        return _VIEWPORT_NAMES, {k: v for k, v in _MODEL_NAMES.items() if k != "claude"}
+    return _VIEWPORT_NAMES, _MODEL_NAMES
+
+
+def _add_form(app: FastAPI, form: AuditForm) -> None:
+    def show(
+        request: Request,
+        values: dict[str, object] | None = None,
+        errors: dict[str, str] | None = None,
+    ) -> HTMLResponse:
+        level = form.account_level(request)
+        limit = form.page_limit(level)
+        viewports, models = _open_choices(level)
+        defaults: dict[str, object] = {
+            "url": "",
+            "categories": list(_CATEGORY_NAMES),
+            "viewport": "mobile",
+            "pages": limit or form.max_pages_member,
+            "model": "auto",
+        }
+        context = {
+            "values": defaults | (values or {}),
+            "errors": errors or {},
+            "category_names": _CATEGORY_NAMES,
+            "viewport_names": viewports,
+            "model_names": models,
+            "page_limit": limit,
+        }
+        return _templates.TemplateResponse(
+            request, "form.html", context, status_code=422 if errors else 200
+        )
+
+    @app.get("/", response_class=HTMLResponse)
+    async def home(request: Request) -> HTMLResponse:
+        return show(request)
+
+    @app.post("/", response_class=HTMLResponse)
+    async def submit(request: Request) -> Response:
+        # A urlencoded form needs no upload parser; anything else reads as an empty form.
+        fields = parse_qs((await request.body()).decode("utf-8", "replace"))
+        level = form.account_level(request)
+        limit = form.page_limit(level)
+        viewports, models = _open_choices(level)
+        values: dict[str, object] = {
+            "url": fields.get("url", [""])[0].strip(),
+            "categories": fields.get("categories", []),
+            "viewport": fields.get("viewport", [""])[0],
+            "pages": fields.get("pages", [""])[0].strip(),
+            "model": fields.get("model", ["auto"])[0],
+        }
+        errors: dict[str, str] = {}
+
+        address_error = _address_error(str(values["url"]), form.allow_private_hosts)
+        if address_error:
+            errors["url"] = address_error
+        categories = fields.get("categories", [])
+        if not categories:
+            errors["categories"] = "En az bir kategori seçin."
+        elif not set(categories) <= set(_CATEGORY_NAMES):
+            errors["categories"] = "Geçersiz kategori seçimi."
+        if values["viewport"] not in _VIEWPORT_NAMES:
+            errors["viewport"] = "Geçersiz görünüm seçimi."
+        elif values["viewport"] not in viewports:
+            errors["viewport"] = "İki görünüm birden için giriş yapmalısınız."
+        try:
+            pages = int(str(values["pages"]))
+        except ValueError:
+            pages = 0
+        if pages < 1:
+            errors["pages"] = "Sayfa sayısı en az 1 olmalı."
+        elif limit is not None and pages > limit:
+            who = "Giriş yapmadan" if level is None else "Standart üyede"
+            errors["pages"] = f"{who} en fazla {limit} sayfa denetlenebilir."
+        if values["model"] != "auto" and values["model"] not in models:
+            errors["model"] = "Bu model seçeneği hesabınıza açık değil."
+
+        if errors:
+            return show(request, values, errors)
+        choices = AuditChoices.model_validate({**values, "pages": pages})
+        audit_id = await form.start(choices)
+        return RedirectResponse(f"/a/{audit_id}", status_code=303)
+
+
+def add_pages(
+    app: FastAPI, load_result: ResultLoader, form: AuditForm | None = None
+) -> None:
+    """Add the pages and their static files; the home page form when one is given."""
     app.mount("/static", StaticFiles(directory=_HERE / "static"), name="static")
+    if form is not None:
+        _add_form(app, form)
 
     async def loaded(audit_id: str) -> AuditResult:
         result = await load_result(audit_id)

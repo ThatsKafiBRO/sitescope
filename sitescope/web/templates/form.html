@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{% if errors %}Hata: {% endif %}Site denetimi başlat – SiteScope{% endblock %}
+{% macro error(field) %}
+{% if errors[field] %}<p id="{{ field }}-hata" class="mt-1 font-semibold"><strong>Hata:</strong> {{ errors[field] }}</p>{% endif %}
+{% endmacro %}
+{% macro described(field, hint=none) -%}
+{% if errors[field] %} aria-invalid="true"{% endif %}
+{%- if errors[field] or hint %} aria-describedby="{% if errors[field] %}{{ field }}-hata{% endif %}{% if errors[field] and hint %} {% endif %}{% if hint %}{{ hint }}{% endif %}"{% endif %}
+{%- endmacro %}
+{% block content %}
+<h1 class="text-3xl font-bold">Site denetimi başlat</h1>
+<p class="mt-2 text-slate-700">Adresi yazın, neyin denetleneceğini seçin.</p>
+
+{% if errors %}
+<div role="alert" class="mt-6 rounded border border-slate-400 bg-white p-4">
+  <h2 class="text-lg font-semibold">Form gönderilemedi</h2>
+  <ul class="mt-2">
+    {% for field, message in errors.items() %}
+    <li><a class="underline" href="#{{ field if field in ('url', 'pages', 'model') else field ~ '-grup' }}">{{ message }}</a></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{# The browser checks the same things early; the server check is the one that counts. #}
+<form method="post" action="/" class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
+  <div>
+    <label for="url" class="block font-semibold">Site adresi</label>
+    <input id="url" name="url" type="url" required autocomplete="url" placeholder="https://ornek.com"
+           value="{{ values.url }}" class="mt-1 block w-full rounded border border-slate-400 px-3 py-2"{{ described('url') }}>
+    {{ error('url') }}
+  </div>
+
+  <fieldset id="categories-grup" tabindex="-1" class="mt-6"{{ described('categories') }}>
+    <legend class="font-semibold">Kapsam</legend>
+    {% for key, name in category_names.items() %}
+    <div class="mt-1">
+      <input id="kategori-{{ key }}" name="categories" type="checkbox" value="{{ key }}"{% if key in values.categories %} checked{% endif %}>
+      <label for="kategori-{{ key }}">{{ name }}</label>
+    </div>
+    {% endfor %}
+    {{ error('categories') }}
+  </fieldset>
+
+  <fieldset id="viewport-grup" tabindex="-1" class="mt-6"{{ described('viewport') }}>
+    <legend class="font-semibold">Görünüm</legend>
+    {% for key, name in viewport_names.items() %}
+    <div class="mt-1">
+      <input id="gorunum-{{ key }}" name="viewport" type="radio" value="{{ key }}"{% if key == values.viewport %} checked{% endif %}>
+      <label for="gorunum-{{ key }}">{{ name }}</label>
+    </div>
+    {% endfor %}
+    {{ error('viewport') }}
+  </fieldset>
+
+  <div class="mt-6">
+    <label for="pages" class="block font-semibold">Sayfa sayısı</label>
+    <input id="pages" name="pages" type="number" required min="1"{% if page_limit %} max="{{ page_limit }}"{% endif %}
+           value="{{ values.pages }}" class="mt-1 block rounded border border-slate-400 px-3 py-2"{{ described('pages', 'pages-ipucu' if page_limit else none) }}>
+    {% if page_limit %}<p id="pages-ipucu" class="mt-1 text-sm text-slate-700">En fazla {{ page_limit }} sayfa.</p>{% endif %}
+    {{ error('pages') }}
+  </div>
+
+  {% if model_names %}
+  <div class="mt-6">
+    <label for="model" class="block font-semibold">Model</label>
+    <select id="model" name="model" class="mt-1 block rounded border border-slate-400 bg-white px-3 py-2"{{ described('model') }}>
+      {% for key, name in model_names.items() %}
+      <option value="{{ key }}"{% if key == values.model %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    {{ error('model') }}
+  </div>
+  {% endif %}
+
+  <button type="submit" class="mt-6 rounded border border-slate-400 bg-slate-100 px-4 py-2 font-semibold">Denetimi başlat</button>
+</form>
+{% endblock %}
