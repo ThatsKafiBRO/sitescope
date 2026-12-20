@@ -99,3 +99,23 @@ async def test_a_quiet_stream_sends_a_blank_comment_line_until_news_arrives() ->
     events.publish("abc", "done", {})
     assert (await anext(stream)).startswith("id: 2\nevent: done\n")
     assert [chunk async for chunk in stream] == []
+
+
+async def test_events_published_while_the_stream_is_sending_are_not_lost() -> None:
+    events = AuditEvents()
+    events.publish("abc", "page", {"number": 1})
+    events.publish("abc", "page", {"number": 2})
+    stream = events.stream("abc", after=0)
+
+    first = await anext(stream)
+    # The audit ends while the stream is still handing over the earlier events.
+    events.publish("abc", "step", {"step": "save"})
+    events.publish("abc", "done", {})
+    rest = [chunk async for chunk in stream]
+
+    assert first.startswith("id: 1\nevent: page\n")
+    assert [chunk.split("\n")[1] for chunk in rest] == [
+        "event: page",
+        "event: step",
+        "event: done",
+    ]

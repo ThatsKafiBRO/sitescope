@@ -74,7 +74,9 @@ class AuditEvents:
                 name, data = log.events[number - 1]
                 payload = json.dumps(data, ensure_ascii=False)
                 yield f"id: {number}\nevent: {name}\ndata: {payload}\n\n"
-            sent = max(sent, len(log.events))
+                sent = number
+            if sent < len(log.events):  # the log grew while the events were sent
+                continue
             if log.events and log.events[-1][0] in _LAST:
                 return
             try:
