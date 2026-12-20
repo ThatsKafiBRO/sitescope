@@ -389,3 +389,59 @@ async def test_the_first_level_is_not_opened_early_when_it_fills_the_limit() -> 
     )
 
     assert seen == [Nested.CHAIN[:1], Nested.CHAIN[:2]]
+
+
+class Counting(FakeHttp):
+    def __init__(self, responses: dict[str, HttpText]) -> None:
+        super().__init__(responses)
+        self.fetched: list[str] = []
+
+    async def get_text(self, url: str, max_bytes: int) -> HttpText | None:
+        self.fetched.append(url)
+        return await super().get_text(url, max_bytes)
+
+
+async def test_a_sitemap_index_that_lists_itself_is_read_once() -> None:
+    registry.register(LinksRule)
+    index, child = f"{BASE}/sitemap.xml", f"{BASE}/pages.xml"
+    listed = "".join(f"<sitemap><loc>{url}</loc></sitemap>" for url in (index, child))
+    http = Counting(
+        {
+            index: _text(
+                index,
+                '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                f"{listed}</sitemapindex>",
+            ),
+            child: _site_file("sitemap.xml"),
+        }
+    )
+
+    audit = await audit_site(
+        HOME,
+        ["B"],
+        browser=Recorded(),
+        http=http,
+        max_pages=10,
+        max_text_bytes=MAX_BYTES,
+    )
+
+    assert audit.snapshot.sitemap_urls == PAGES
+    assert http.fetched == [f"{BASE}/robots.txt", index, child]
+
+
+async def test_a_kept_page_list_whose_pages_no_longer_open_fails_the_audit() -> None:
+    registry.register(PageRule)
+    browser = Recorded({BROKEN: ConnectionError("gone")})
+
+    with pytest.raises(AuditFailed, match="Başlangıç sayfası açılamadı"):
+        await audit_site(
+            HOME,
+            ["A"],
+            browser=browser,
+            http=_http(),
+            max_pages=10,
+            max_text_bytes=MAX_BYTES,
+            previous=[BROKEN],
+        )
+
+    assert browser.closed == 1

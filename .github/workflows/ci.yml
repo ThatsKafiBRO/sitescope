@@ -9,7 +9,7 @@ permissions:
 
 env:
   # Raised to 70 once the code base is complete.
-  COV_MIN: "0"
+  COV_MIN: "70"
   # No paid AI calls and no requests to real sites in CI.
   SITESCOPE_LLM: "off"
 
