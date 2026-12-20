@@ -17,10 +17,9 @@ WINDOW = timedelta(minutes=10)
 
 # shortcut: the storage port records sites per user only, so the crawls of everyone
 # are kept under this account that nobody can sign in to; give them their own table
-# once the port grows one.
-_CRAWLS = User(
-    id="site-crawls", email="site-crawls@sitescope.invalid", display_name="SiteScope"
-)
+# once the port grows one. Its address is not an e-mail address on purpose: nobody
+# can register it or get it from a sign-in provider, so the row stays ours.
+_CRAWLS = User(id="site-crawls", email="site-crawls", display_name="SiteScope")
 
 
 def _now() -> datetime:

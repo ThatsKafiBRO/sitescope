@@ -1,17 +1,22 @@
 """One crawl per site in ten minutes, the audit time limit and the page retry."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
 
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.browser.retry import NetworkError, retried
 from sitescope.adapters.http.fake import FakeHttp
-from sitescope.adapters.storage import MemoryStorage
+from sitescope.adapters.storage import MemoryStorage, SqlStorage
 from sitescope.app.cache import AuditCache, CacheKey
 from sitescope.app.pipeline import AuditFailed, audit_site, audit_time_limit
-from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
+from sitescope.app.rate_limit import _CRAWLS, SiteRateLimit, cached_or_crawl
 from sitescope.core.models import (
     AuditRequest,
     AuditResult,
@@ -23,6 +28,7 @@ from sitescope.core.profile import load_profile
 from sitescope.core.rules import registry
 from sitescope.core.scoring import build_scorecard
 from sitescope.ports.browser import BrowserSession
+from sitescope.web.auth import add_auth
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 HOME = "https://example.com/"
@@ -136,6 +142,33 @@ async def test_the_count_lives_in_storage_not_in_the_process(clock: Clock) -> No
 
     with pytest.raises(AuditFailed):
         await SiteRateLimit(storage, clock=clock).start("example.com")
+
+
+async def test_nobody_can_register_the_address_the_crawl_counts_are_kept_under(
+    tmp_path: Path, clock: Clock
+) -> None:
+    # SQL storage: it is the one that refuses a second account with the same address.
+    url = f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+    config = Config(Path(__file__).parents[3] / "alembic.ini")
+    config.attributes["url"] = url
+    # Alembic runs its own event loop, so it needs a thread without one.
+    await asyncio.to_thread(command.upgrade, config, "head")
+    storage = SqlStorage(url)
+    app = FastAPI()
+    add_auth(app, storage)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://testserver"
+        ) as client:
+            response = await client.post(
+                "/auth/register",
+                json={"email": _CRAWLS.email, "password": "long enough password"},
+            )
+        assert response.status_code == 422
+
+        await SiteRateLimit(storage, clock=clock).start("example.com")
+    finally:
+        await storage.close()
 
 
 def test_time_limit_is_the_page_limit_times_pages_up_to_the_cap() -> None:
