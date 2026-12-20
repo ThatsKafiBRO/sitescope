@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from authlib.integrations.httpx_client import AsyncOAuth2Client, OAuthError
@@ -651,7 +651,7 @@ def add_auth(
                     )
                     profile = await provider.profile(client)
             except (
-                httpx.HTTPError,
+                httpx2.HTTPError,
                 OAuthError,
                 KeyError,
                 TypeError,
