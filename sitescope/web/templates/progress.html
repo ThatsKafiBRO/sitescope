@@ -2,50 +2,62 @@
 {# audits: one entry per view, each with id and title; two entries stand side by side. #}
 {% block title %}Denetim sürüyor – SiteScope{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-bold">Denetim sürüyor</h1>
-<p class="mt-2 text-slate-700">Sonuçlar sayfalar toplandıkça eklenir; denetimin bitmesini beklemeniz gerekmez.</p>
-<noscript><p class="mt-4 font-semibold">Canlı ilerleme JavaScript ister. Denetim bitince sonuç bağlantıları çalışır.</p></noscript>
+<h1 class="text-3xl leading-tight font-bold">Denetim sürüyor</h1>
+<p class="mt-1.5 text-[15px] text-slate-600">Sonuçlar sayfalar toplandıkça eklenir; denetimin bitmesini beklemeniz gerekmez.</p>
+<noscript><p class="notice notice-warn mt-4 font-semibold">⚠ Canlı ilerleme JavaScript ister. Denetim bitince sonuç bağlantıları çalışır.</p></noscript>
 
 <div class="mt-6 grid gap-6{% if audits | length > 1 %} md:grid-cols-2{% endif %}">
   {% for audit in audits %}
-  <section data-audit-id="{{ audit.id }}" aria-labelledby="gorunum-{{ loop.index }}" class="min-w-0 rounded-lg border border-slate-300 bg-white p-6">
-    <h2 id="gorunum-{{ loop.index }}" class="text-xl font-semibold">{{ audit.title }}</h2>
-    <p data-status role="status" class="mt-2 font-semibold">Bağlanılıyor…</p>
-    <p data-result class="mt-2"><a class="underline" href="/a/{{ audit.id }}" aria-label="Sonucu aç: {{ audit.title }}">Sonucu aç</a></p>
+  <section data-audit-id="{{ audit.id }}" aria-labelledby="gorunum-{{ loop.index }}" class="card min-w-0 p-6">
+    <h2 id="gorunum-{{ loop.index }}" class="text-xl font-bold">{{ audit.title }}</h2>
 
-    <h3 id="sayfalar-{{ loop.index }}" class="mt-6 text-lg font-semibold">Sayfalar</h3>
-    <table aria-labelledby="sayfalar-{{ loop.index }}" class="mt-2 w-full border border-slate-300 text-left">
-      <thead>
-        <tr class="border-b border-slate-300">
-          <th scope="col" class="px-4 py-2">Sıra</th>
-          <th scope="col" class="px-4 py-2">Sayfa</th>
-          <th scope="col" class="px-4 py-2">Puan</th>
-        </tr>
-      </thead>
-      <tbody data-pages></tbody>
-    </table>
+    {# The script marks the step the audit is in; the status line says the same in words. #}
+    <ol aria-label="Aşamalar: {{ audit.title }}" class="mt-4 flex flex-wrap gap-2">
+      {% for key, name in [("queued", "Sırada"), ("collect", "Sayfalar toplanıyor"), ("save", "Sonuç kaydediliyor"), ("done", "Bitti")] %}
+      <li data-step="{{ key }}" class="step">{{ loop.index }}. {{ name }}</li>
+      {% endfor %}
+    </ol>
+    <progress data-bar aria-label="İlerleme: {{ audit.title }}" class="live-bar mt-4"></progress>
+    <p data-status role="status" class="status mt-4">Bağlanılıyor…</p>
+    <p data-result class="mt-4"><a class="btn btn-primary" href="/a/{{ audit.id }}" aria-label="Sonucu aç: {{ audit.title }}">Sonucu aç</a></p>
 
-    <h3 id="kurallar-{{ loop.index }}" class="mt-6 text-lg font-semibold">Site kuralları</h3>
-    <table aria-labelledby="kurallar-{{ loop.index }}" class="mt-2 w-full border border-slate-300 text-left">
-      <thead>
-        <tr class="border-b border-slate-300">
-          <th scope="col" class="px-4 py-2">Kural</th>
-          <th scope="col" class="px-4 py-2">Sonuç</th>
-          <th scope="col" class="px-4 py-2">Açıklama</th>
-        </tr>
-      </thead>
-      <tbody data-rules></tbody>
-    </table>
+    <h3 id="sayfalar-{{ loop.index }}" class="mt-6 text-base font-bold">Sayfalar</h3>
+    <div class="table-card mt-2">
+      <table aria-labelledby="sayfalar-{{ loop.index }}" class="data-table">
+        <thead>
+          <tr>
+            <th scope="col">Sıra</th>
+            <th scope="col">Sayfa</th>
+            <th scope="col">Puan</th>
+          </tr>
+        </thead>
+        <tbody data-pages></tbody>
+      </table>
+    </div>
+
+    <h3 id="kurallar-{{ loop.index }}" class="mt-6 text-base font-bold">Site kuralları</h3>
+    <div class="table-card mt-2">
+      <table aria-labelledby="kurallar-{{ loop.index }}" class="data-table">
+        <thead>
+          <tr>
+            <th scope="col">Kural</th>
+            <th scope="col">Sonuç</th>
+            <th scope="col">Açıklama</th>
+          </tr>
+        </thead>
+        <tbody data-rules></tbody>
+      </table>
+    </div>
   </section>
   {% endfor %}
 </div>
 
 {# Rows are cloned by the script, so every class name stays in the templates. #}
 <template id="satir">
-  <tr class="border-b border-slate-200">
-    <td class="px-4 py-2"></td>
-    <th scope="row" class="break-all px-4 py-2 font-normal"></th>
-    <td class="px-4 py-2"></td>
+  <tr class="live-row">
+    <td class="tabular-nums"></td>
+    <th scope="row" class="break-all"></th>
+    <td class="tabular-nums"></td>
   </tr>
 </template>
 <script src="{{ url_for('static', path='progress.js') }}" defer></script>

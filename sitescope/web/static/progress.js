@@ -27,16 +27,26 @@
     let queueTimer;
     result.hidden = true;
 
-    const say = (text) => {
+    // The state picks the look of the status line: "", lost, failed or done.
+    const say = (text, state = "") => {
       if (status.textContent !== text) status.textContent = text;
+      status.dataset.state = state;
+    };
+
+    const stage = (step) => {
+      for (const item of panel.querySelectorAll("[data-step]")) {
+        if (item.dataset.step === step) item.setAttribute("aria-current", "step");
+        else item.removeAttribute("aria-current");
+      }
     };
 
     // Page text is untrusted: cells are filled as text, never as markup.
-    function put(body, key, cells) {
+    function put(body, key, cells, state) {
       const line =
         body.querySelector(`[data-key="${CSS.escape(key)}"]`) ||
         body.appendChild(row.content.firstElementChild.cloneNode(true));
       line.dataset.key = key;
+      if (state) line.dataset.state = state;
       cells.forEach((text, index) => {
         line.children[index].textContent = text;
       });
@@ -45,12 +55,15 @@
     function finish(text, done) {
       ended = true;
       queued = false;
-      say(text);
+      say(text, done ? "done" : "failed");
+      stage(done ? "done" : "");
+      for (const bar of panel.querySelectorAll("[data-bar]")) bar.hidden = true;
       result.hidden = !done;
     }
 
     function drawQueue(position) {
       queued = true;
+      stage("queued");
       say(position ? `Sırada bekliyor (${position}. sıra).` : STEPS.queued);
       clearTimeout(queueTimer);
       queueTimer = setTimeout(refreshQueue, RETRY_MS);
@@ -80,11 +93,13 @@
         // Waiting is drawn with its number by connect(); a finished audit stays finished.
         if (data.step === "queued" || ended) return;
         queued = false;
+        stage(data.step);
         say(STEPS[data.step] || "Denetim sürüyor…");
       });
       on("page", (data) => {
         const score = data.skipped ? `Atlandı: ${data.skipped}` : points(data);
-        put(panel.querySelector("[data-pages]"), data.number, [data.number, data.url, score]);
+        const state = data.skipped ? "skipped" : "scored";
+        put(panel.querySelector("[data-pages]"), data.number, [data.number, data.url, score], state);
       });
       on("rule", (data) => {
         const outcome =
@@ -110,7 +125,7 @@
 
     function lost() {
       queued = false;
-      say("Bağlantı koptu; yeniden bağlanılıyor…");
+      say("Bağlantı koptu; yeniden bağlanılıyor…", "lost");
       setTimeout(connect, RETRY_MS);
     }
 
@@ -136,13 +151,15 @@
         // The stored result is the truth; the stream below only adds what it still holds.
         const scores = new Map(state.result.scorecard.pages.map((page) => [page.url, page]));
         state.result.plan.pages.forEach((url, index) => {
-          const score = scores.has(url) ? points(scores.get(url)) : "Atlandı";
-          put(panel.querySelector("[data-pages]"), index + 1, [index + 1, url, score]);
+          const scored = scores.has(url);
+          const score = scored ? points(scores.get(url)) : "Atlandı";
+          put(panel.querySelector("[data-pages]"), index + 1, [index + 1, url, score], scored ? "scored" : "skipped");
         });
         finish("Denetim bitti.", true);
       } else if (state.status === "queued") {
         drawQueue(state.position);
       } else {
+        stage("collect");
         say("Denetim sürüyor…");
       }
       listen();

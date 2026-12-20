@@ -1,6 +1,8 @@
 """Every page of the real application is served under the content policy it sends:
 no style attribute, no script written into the page, nothing from another address."""
 
+import asyncio
+import threading
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -10,17 +12,35 @@ from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.config import Settings
+from sitescope.core.models import PageSnapshot
 from sitescope.core.rules import registry
 from sitescope.main import build_app
+from sitescope.ports.browser import BrowserSession
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 REQUEST = {"url": "http://flawed.test", "categories": ["A", "B", "D"]}
 
 
-def _client() -> TestClient:
+class _Held(FakeBrowser):
+    """The recorded sites; while hold is set a page waits to be let go."""
+
+    def __init__(self) -> None:
+        super().__init__(FIXTURES / "snapshots")
+        self.hold = False
+        self.reached = threading.Event()
+        self.release = threading.Event()
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        if self.hold:
+            self.reached.set()
+            await asyncio.to_thread(self.release.wait, 10)
+        return await super().snapshot(session, url)
+
+
+def _client(browser: FakeBrowser | None = None) -> TestClient:
     app = build_app(
         Settings(_env_file=None, allow_private_hosts=True),
-        browser=FakeBrowser(FIXTURES / "snapshots"),
+        browser=browser or FakeBrowser(FIXTURES / "snapshots"),
         http=FakeHttp({}),
         storage=MemoryStorage(),
     )
@@ -104,3 +124,30 @@ def test_category_and_page_details_follow_the_content_policy() -> None:
     # A finding says its severity in a badge; these two pages carry no script.
     assert page.css_first("main details li .badge") is not None
     assert not category.css("script") and not page.css("script")
+
+
+def test_progress_page_follows_the_content_policy() -> None:
+    browser = _Held()
+    browser.hold = True
+    with _client(browser) as client:
+        started = client.post("/api/audits", json={**REQUEST, "viewport": "mobile"})
+        audit_id = started.json()["id"]
+        assert browser.reached.wait(10)
+        tree = _clean(client, f"/a/{audit_id}")  # no result yet: the live progress
+        browser.release.set()
+        client.get(f"/api/audits/{audit_id}/events")
+
+    panel = tree.css_first(f'section[data-audit-id="{audit_id}"]')
+    assert panel is not None
+    # What the script fills and marks: the steps the server names, a progress bar,
+    # the status line, the result link and the row whose classes it copies.
+    assert [s.attributes["data-step"] for s in panel.css("[data-step]")] == [
+        "queued",
+        "collect",
+        "save",
+        "done",
+    ]
+    assert panel.css_first("progress[data-bar]") is not None
+    assert panel.css_first('[data-status][role="status"]') is not None
+    assert panel.css_first(f'[data-result] a[href="/a/{audit_id}"]') is not None
+    assert tree.css_first("template#satir") is not None

@@ -295,6 +295,9 @@ def test_the_page_catches_up_after_the_connection_drops(
 
         relay.cut()
         expect(running.locator("[data-status]")).to_contain_text("Bağlantı koptu")
+        # The lost connection is shown as a warning box, the running step is marked.
+        expect(running.locator("[data-status]")).to_have_attribute("data-state", "lost")
+        expect(running.locator("[data-bar]")).to_be_visible()
         browser.release.set()
         # Both audits end while the page cannot hear about it.
         for audit_id in (first, second):
@@ -306,6 +309,11 @@ def test_the_page_catches_up_after_the_connection_drops(
             expect(panel.locator("[data-status]")).to_contain_text("Denetim bitti")
             expect(panel.locator("[data-pages] tr")).to_have_count(len(PAGES))
             expect(panel.locator("[data-rules] tr")).not_to_have_count(0)
+            expect(panel.locator('[data-pages] tr[data-state="scored"]')).to_have_count(
+                len(PAGES)
+            )
+            expect(panel.locator("[aria-current=step]")).to_have_text("4. Bitti")
+            expect(panel.locator("[data-bar]")).to_be_hidden()
             expect(panel.get_by_role("link", name="Sonucu aç")).to_have_attribute(
                 "href", f"/a/{audit_id}"
             )

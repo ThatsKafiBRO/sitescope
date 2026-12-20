@@ -181,3 +181,57 @@
     @apply bg-slate-50;
   }
 }
+
+/* The live progress page: its script only sets states, the look of each is here. */
+@layer components {
+  .step {
+    @apply rounded-full border border-slate-300 bg-white px-3 py-1 text-[13px] font-medium text-slate-600;
+  }
+
+  .step[aria-current="step"] {
+    @apply border-blue-700 bg-blue-50 font-semibold text-blue-900;
+  }
+
+  .live-bar {
+    @apply block h-2 w-full overflow-hidden rounded-full accent-blue-700;
+  }
+
+  .status {
+    @apply text-[15px] font-semibold;
+  }
+
+  .status[data-state="lost"] {
+    @apply rounded-lg border border-amber-700 bg-amber-100 px-4 py-3 text-orange-900;
+  }
+
+  .status[data-state="lost"]::before {
+    content: "⚠ ";
+  }
+
+  .status[data-state="failed"] {
+    @apply rounded-lg border border-red-700 bg-red-100 px-4 py-3 text-red-900;
+  }
+
+  .status[data-state="failed"]::before {
+    content: "✕ ";
+  }
+
+  .status[data-state="done"]::before {
+    content: "✓ ";
+  }
+
+  /* The cell itself says the score or why the page was skipped; the mark repeats it. */
+  .live-row[data-state] > td:last-child::before {
+    @apply mr-2 inline-flex items-center rounded-full px-2.5 py-1 text-[13px] font-semibold;
+  }
+
+  .live-row[data-state="scored"] > td:last-child::before {
+    content: "✓";
+    @apply bg-green-100 text-green-900;
+  }
+
+  .live-row[data-state="skipped"] > td:last-child::before {
+    content: "–";
+    @apply bg-slate-200 text-slate-700;
+  }
+}
