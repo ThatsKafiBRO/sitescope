@@ -89,3 +89,8 @@ jobs:
       - name: pytest
         if: hashFiles('pyproject.toml') != ''
         run: uv run pytest --cov=sitescope --cov-report=term-missing --cov-fail-under="$COV_MIN"
+
+      # Real Chromium against the local fixture sites; never the live marker.
+      - name: pytest (browser)
+        if: steps.detect.outputs.playwright == 'true'
+        run: uv run pytest -m browser
