@@ -11,7 +11,7 @@ application; the provider is faked with respx.
 
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import respx
 from conftest import (
     HISTORY,
@@ -46,7 +46,7 @@ def _fake_github(
     )
 
 
-def _provider_sign_in(client: TestClient) -> httpx.Response:
+def _provider_sign_in(client: TestClient) -> httpx2.Response:
     started = client.get("/auth/github")
     assert started.status_code == 302
     state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
