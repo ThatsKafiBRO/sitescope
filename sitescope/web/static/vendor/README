@@ -1,0 +1,37 @@
+# Depoya eklenen üçüncü taraf dosyalar
+
+Bu klasördeki dosyalar olduğu gibi (bayt bayt) saklanır; biçimlendirilmez ve elle düzenlenmez.
+Sayfalar bu dosyaları uygulamanın kendisinden yükler; CDN kullanılmaz.
+
+## Chart.js
+
+| Alan | Değer |
+|---|---|
+| Dosya | `chart.umd.min.js` |
+| Sürüm | 4.6.3 |
+| Kaynak | npm kayıt defteri: <https://registry.npmjs.org/chart.js/-/chart.js-4.6.3.tgz>, arşivdeki `package/dist/chart.umd.min.js` |
+| Lisans | MIT, Chart.js Contributors; lisans bildirimi dosyanın başındadır |
+| SHA-256 (`chart.umd.min.js`) | `aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8` |
+| İndirme tarihi | 13 Aralık 2026 |
+
+Arşivin kendisi indirildiğinde kayıt defterinin yayımladığı özetle (`dist.integrity`, SHA-512) karşılaştırıldı ve eşleşti.
+
+### MIT lisans notu
+
+Copyright (c) 2014-2024 Chart.js Contributors
+
+Chart.js MIT lisansıyla dağıtılır: telif ve izin bildirimi korunmak koşuluyla kullanılabilir, kopyalanabilir,
+değiştirilebilir ve dağıtılabilir; yazılım hiçbir garanti verilmeden "olduğu gibi" sunulur. Lisansın tam metni
+arşivdeki `package/LICENSE.md` dosyasındadır.
+
+### Sürümü yükseltmek
+
+```bash
+curl -sfL -o chart.tgz https://registry.npmjs.org/chart.js/-/chart.js-<sürüm>.tgz
+tar -xzf chart.tgz package/dist/chart.umd.min.js
+cp package/dist/chart.umd.min.js sitescope/web/static/vendor/chart.umd.min.js
+sha256sum sitescope/web/static/vendor/chart.umd.min.js
+```
+
+Ardından bu tablodaki sürümü, adresi, özeti ve tarihi güncelleyin. `tests/unit/web/test_trend_pages.py` dosyadaki
+sürümün ve özetin bu belgede yazanla aynı olduğunu denetler.

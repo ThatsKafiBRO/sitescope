@@ -670,7 +670,7 @@ def build_app(
         markdown=report_markdown.render,
         pdf=partial(report_pdf.render, print_pdf=line.render_pdf),
     )
-    add_api(app, line, storage, events, admit, level_of, reports)
+    views = add_api(app, line, storage, events, admit, level_of, reports)
     add_events(app, events)
 
     async def start_from_form(choices: AuditChoices, request: Request) -> str:
@@ -715,5 +715,6 @@ def build_app(
             account_level=account_level,
         ),
         unfinished=unfinished,
+        views=views,
     )
     return app
