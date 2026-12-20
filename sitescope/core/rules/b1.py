@@ -108,8 +108,8 @@ class B1Page:
 
 @register
 class B1Site:
-    # shortcut: the profile has one B1 weight, so this result shares the id and is
-    # averaged with the page results; give it its own weight once the profile has one.
+    # The profile has one B1 weight, so this result shares the id; scoring counts it
+    # as one of B1's three items, next to the mean of the page results.
     id = "B1"
     title = "Başlık ve açıklama"
     category: Category = "B"
