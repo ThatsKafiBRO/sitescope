@@ -1,5 +1,6 @@
 """Composition root: the only module that chooses and wires adapters."""
 
+import asyncio
 import logging
 import time
 import uuid
@@ -276,6 +277,28 @@ class AuditLine:
             await self.start(request, user_id, model=model)
             for request in group.requests
         ]
+
+    async def render_pdf(self, html: str) -> bytes:
+        """The HTML as a PDF. It waits its turn in the audits' line, so the browser
+        never prints while it collects; what the browser raises reaches the caller."""
+        printed: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+
+        async def work() -> None:
+            if printed.cancelled():  # the caller stopped waiting
+                return
+            try:
+                pdf = await self.browser.render_pdf(html)
+            except Exception as error:
+                if not printed.cancelled():
+                    printed.set_exception(error)
+                raise  # the line notes the job as failed
+            if not printed.cancelled():
+                printed.set_result(pdf)
+
+        # shortcut: the line keeps every finished job, these too; drop them when it
+        # learns to forget.
+        await self.jobs.submit(f"pdf-{uuid.uuid4()}", work)
+        return await printed
 
     def status(self, audit_id: str) -> AuditStatus | None:
         job = self.jobs.get(audit_id)
@@ -609,6 +632,8 @@ def build_app(
     app.state.events = events
     app.state.llm = clients["standard", "auto"]
     app.state.llm_for = llm_for
+    # For the report endpoints: PDFs go through the same line as the audits.
+    app.state.render_pdf = line.render_pdf
     add_api(app, line, storage, events, admit, level_of)
     add_events(app, events)
 
