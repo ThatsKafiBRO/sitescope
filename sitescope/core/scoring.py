@@ -1,14 +1,16 @@
 """Scoring: rule results to a score card (ratio x weight, measurable maximum).
 
 Page results merge into one site ratio per rule, the start page counting twice.
+Two cards of one site compare into a trend step: direction and the rules that moved.
 """
 
 from collections.abc import Iterable
-from typing import cast
+from typing import Literal, cast
 
 from sitescope.core.models import (
     Category,
     CategoryScore,
+    Model,
     PageScore,
     RuleResult,
     RuleScore,
@@ -26,6 +28,61 @@ _START_PAGE_WEIGHT = 2
 # Rules that are a page object and a site object under one id and one weight: the
 # share of the rule's items the site object checks. B1: unique titles, one of three.
 _SITE_PART_SHARE = {"B1": 1 / 3}
+
+# Fixed by the architecture document: a smaller difference between two audits is
+# measurement noise (network, timing, model wording), not a change of the site.
+TREND_NOISE_POINTS = 2.0
+
+Direction = Literal["up", "down", "unchanged"]
+
+
+class RuleChange(Model):
+    """One rule that differs between two cards and why; None where it is absent."""
+
+    rule_id: str
+    reason: Literal["added", "removed", "status", "ratio", "weight"]
+    before: RuleScore | None
+    after: RuleScore | None
+
+
+class TrendChange(Model):
+    direction: Direction
+    delta: float  # points, after minus before
+    rules: list[RuleChange]  # every rule that moved, even when the total did not
+
+
+def compare_scorecards(before: ScoreCard, after: ScoreCard) -> TrendChange:
+    """What changed from one audit's card to the next one's.
+
+    The totals are compared in points, as they are shown; a difference under
+    TREND_NOISE_POINTS is "unchanged". The rule summary is not filtered by that
+    band: it lists each rule whose status, ratio or weight differs, sorted by id.
+    """
+    # Rounded so that a decimal 2.0 that is a hair less in binary still counts.
+    delta = round(after.score - before.score, 6)
+    direction: Direction = "unchanged"
+    if abs(delta) >= TREND_NOISE_POINTS:
+        direction = "up" if delta > 0 else "down"
+    old = {r.rule_id: r for r in before.rules}
+    new = {r.rule_id: r for r in after.rules}
+    rules = [
+        RuleChange(rule_id=i, reason=reason, before=old.get(i), after=new.get(i))
+        for i in sorted(old.keys() | new.keys())
+        if (reason := _reason(old.get(i), new.get(i))) is not None
+    ]
+    return TrendChange(direction=direction, delta=delta, rules=rules)
+
+
+def _reason(
+    before: RuleScore | None, after: RuleScore | None
+) -> Literal["added", "removed", "status", "ratio", "weight"] | None:
+    if before is None or after is None:
+        return None if before is after else "removed" if before else "added"
+    if before.status != after.status:
+        return "status"
+    if before.ratio != after.ratio:
+        return "ratio"
+    return "weight" if before.weight != after.weight else None
 
 
 def build_scorecard(
