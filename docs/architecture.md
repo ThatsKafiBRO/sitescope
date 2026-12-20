@@ -64,7 +64,7 @@ sitescope/
 ├── ports/               # browser.py, http.py, perflab.py, llm.py, storage.py, mailer.py
 ├── adapters/
 │   ├── browser/         # Playwright, axe-core, performans ölçümleri
-│   ├── http/            # httpx istemcisi
+│   ├── http/            # httpx2 istemcisi
 │   ├── perflab/         # PageSpeed istemcisi
 │   ├── llm/             # gemini.py, claude.py, fallback.py, mock.py, off.py
 │   ├── storage/         # sql.py, memory.py
