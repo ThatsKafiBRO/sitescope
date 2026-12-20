@@ -21,7 +21,6 @@ _ROBOTS_HEADER = "X-Robots-Tag"
 _ROBOTS_META = "meta[name=robots i], meta[name=googlebot i]"
 # "none" means noindex, nofollow; "max-image-preview:none" is another directive.
 _NO_INDEX = re.compile(r"(?<![\w:-])(?:noindex|none)(?![\w-])", re.IGNORECASE)
-_BROKEN_FROM = 400  # status codes from here on are a broken link
 
 # (label, value, findings): value 0.0-1.0, or None when nothing was collected.
 Item = tuple[str, float | None, list[Finding]]
@@ -156,7 +155,8 @@ def _links(
     label = "kırık iç bağlantı"
     if checks is None:
         return (label, None, []), {}
-    broken = [c for c in checks if c.status is None or c.status >= _BROKEN_FROM]
+    broken_from = _number(params, "broken_status_from")
+    broken = [c for c in checks if c.status is None or c.status >= broken_from]
     share = len(broken) / len(checks) if checks else 0.0
     full = _number(params, "broken_links_full_ratio")
     zero = _number(params, "broken_links_zero_ratio")
@@ -178,7 +178,8 @@ def _links(
     detail = (
         f"{len(checks)} bağlantının {len(broken)} tanesi kırık "
         f"(%{share * 100:.0f}; %{full * 100:.0f} tam puan, "
-        f"%{zero * 100:.0f} ve üstü sıfır)"
+        f"%{zero * 100:.0f} ve üstü sıfır; durum kodu {broken_from:g} ve üstü "
+        "kırık sayılır)"
     )
     return (f"{label} {detail}", value, findings), {
         "links_checked": len(checks),
