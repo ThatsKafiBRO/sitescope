@@ -72,6 +72,9 @@ uv run pytest
   `uv run tailwindcss -i sitescope/web/styles/input.css -o sitescope/web/static/app.css --minify`
 - Sonuç sayfasını örnek sonuçla görmek için: `uv run uvicorn sitescope.web.pages:dev_app --factory --reload`,
   ardından `http://127.0.0.1:8000/a/ornek`.
+- Tarayıcı testleri gerçek Chromium ister: bir kez `uv run playwright install chromium`, ardından
+  `uv run pytest -m browser`. Kayıtlı anlık görüntüleri (`tests/fixtures/snapshots/`) yenilemek için aynı komut
+  `SITESCOPE_RECORD_SNAPSHOTS=1` ortam değişkeniyle çalıştırılır.
 - Kod ekleyen her değişiklik testini aynı PR'da getirir.
 - Testler gerçek sitelere ve ücretli AI servislerine istek atmaz.
 - Mimari bağımlılık kuralı korunur: `core` hiçbir şeyi; `ports` yalnızca `core`'u; `adapters`, `app` ve `web` yalnızca

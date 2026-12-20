@@ -1,0 +1,28 @@
+{
+  "url": "http://good.test/",
+  "final_url": "http://good.test/",
+  "status": 200,
+  "redirect_chain": [],
+  "headers": {
+    "cache-control": "public, max-age=3600",
+    "content-length": "1767",
+    "content-security-policy": "default-src 'self'",
+    "content-type": "text/html; charset=utf-8",
+    "date": "Fri, 04 Dec 2026 14:53:28 GMT",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "server": "fixture-sites",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY"
+  },
+  "html": "<!DOCTYPE html><html lang=\"tr\"><head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Çınar Atölyesi – El yapımı ahşap mobilya</title>\n  <meta name=\"description\" content=\"Çınar Atölyesi, siparişe göre ölçülen ve doğal yağla korunan el yapımı ahşap masa, sandalye ve raf üretir.\">\n  <link rel=\"canonical\" href=\"http://good.test/\">\n  <meta property=\"og:title\" content=\"Çınar Atölyesi – El yapımı ahşap mobilya\">\n  <meta property=\"og:description\" content=\"Çınar Atölyesi, siparişe göre ölçülen ve doğal yağla korunan el yapımı ahşap masa, sandalye ve raf üretir.\">\n  <meta property=\"og:image\" content=\"http://good.test/logo.svg\">\n  <script type=\"application/ld+json\">\n    {\"@context\": \"https://schema.org\", \"@type\": \"Organization\", \"name\": \"Çınar Atölyesi\", \"url\": \"http://good.test/\"}\n  </script>\n  <link rel=\"stylesheet\" href=\"/style.css\">\n</head>\n<body>\n  <a class=\"skip-link\" href=\"#icerik\">İçeriğe atla</a>\n  <header>\n    <nav aria-label=\"Ana menü\">\n      <ul>\n        <li><a href=\"/\">Ana sayfa</a></li>\n        <li><a href=\"/gizlilik.html\">Gizlilik politikası</a></li>\n      </ul>\n    </nav>\n  </header>\n  <main id=\"icerik\">\n    <h1>El yapımı ahşap mobilya</h1>\n    <img src=\"/logo.svg\" alt=\"Çınar Atölyesi logosu: mavi zemin üzerinde beyaz üçgen\" width=\"120\" height=\"120\">\n    <p>Atölyemizde çam, meşe ve ceviz ağacından elde işlenmiş masa, sandalye ve raf üretiyoruz.</p>\n    <h2>Neler yapıyoruz</h2>\n    <p>Her ürün siparişe göre ölçülür, kesilir ve doğal yağla korunur.</p>\n  </main>\n  <footer>\n    <p>İletişim: <a href=\"mailto:bilgi@example.com\">bilgi@example.com</a></p>\n  </footer>\n\n\n</body></html>",
+  "axe_violations": null,
+  "perf": {
+    "lcp_ms": 52.0,
+    "cls": 0.0,
+    "tbt_ms": 0.0
+  },
+  "resources": null,
+  "cookies": null,
+  "console_errors": null
+}
