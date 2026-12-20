@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_account_forms.html" import answer, submit, script %}
+{% block title %}E-posta doğrulama – SiteScope{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold">E-posta doğrulama</h1>
+
+<p data-without-token class="mt-4">Bu sayfa doğrulama e-postasındaki bağlantıyla açılır. Yeni bir e-posta istemek için <a class="underline" href="/account">hesap sayfanıza</a> gidin.</p>
+
+{# Nothing is sent until the button is pressed: opening the link alone spends no token. #}
+<form data-api="/auth/verify" data-token data-with-token class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
+  <p>E-posta adresinizi doğrulamak için düğmeye basın.</p>
+  {{ submit("E-posta adresimi doğrula") }}
+  {{ answer() }}
+</form>
+
+<p class="mt-6"><a class="underline" href="/login">Giriş yap</a></p>
+{{ script() }}
+{% endblock %}

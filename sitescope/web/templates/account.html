@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_account_forms.html" import answer, submit, script %}
+{% block title %}Hesap – SiteScope{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold">Hesap</h1>
+<p class="mt-4"><span class="font-semibold">E-posta adresi:</span> {{ user.email }}</p>
+<p class="mt-1"><span class="font-semibold">Görünen ad:</span> {{ user.display_name }}</p>
+<p class="mt-1"><span class="font-semibold">Hesap türü:</span> {% if sites_left %}Standart üye{% else %}Erişimli hesap{% endif %}</p>
+
+{% if not user.email_verified %}
+<form data-api="/auth/verify/send" class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
+  <h2 class="text-xl font-semibold">E-posta adresiniz henüz doğrulanmadı</h2>
+  <p class="mt-2">Denetim başlatmak için adresinize gelen e-postadaki bağlantıyı açın.</p>
+  {{ submit("Doğrulama e-postasını yeniden gönder") }}
+  {{ answer() }}
+</form>
+{% endif %}
+
+<h2 class="mt-8 text-xl font-semibold">Kalan kota</h2>
+{% if sites_left %}
+<ul class="mt-2">
+  <li>Bugün denetleyebileceğiniz yeni site: <strong>{{ sites_left.day }}</strong></li>
+  <li class="mt-1">Bu hafta denetleyebileceğiniz yeni site: <strong>{{ sites_left.week }}</strong></li>
+</ul>
+<p class="mt-2 text-sm text-slate-700">Aynı gün ya da hafta içinde denetlediğiniz bir siteyi yeniden denetlemek yeni site sayılmaz.</p>
+{% else %}
+<p class="mt-2">Site sınırı yok.</p>
+{% endif %}
+
+<h2 class="mt-8 text-xl font-semibold">Oturum</h2>
+<form data-api="/auth/logout" data-next="/login">
+  <button type="submit" class="mt-2 rounded border border-slate-400 bg-slate-100 px-4 py-2 font-semibold">Çıkış yap</button>
+  {{ answer() }}
+</form>
+
+<h2 class="mt-8 text-xl font-semibold">Hesabı sil</h2>
+<form data-api="/api/account" data-method="DELETE" data-next="/login" class="mt-2 rounded-lg border border-slate-300 bg-white p-6">
+  <p>Hesabınız ve bütün denetim sonuçlarınız silinir; bu işlem geri alınamaz. Süren bir denetiminiz varsa önce bitmesini bekleyin.</p>
+  <div class="mt-4">
+    {# No name: the box is checked by the browser and is not part of what is sent. #}
+    <input id="silme-onayi" type="checkbox" required>
+    <label for="silme-onayi">Hesabımı ve bütün denetimlerimi silmek istiyorum.</label>
+  </div>
+  {{ submit("Hesabımı sil") }}
+  {{ answer() }}
+</form>
+
+<p class="mt-6">Hangi verinin saklandığını <a class="underline" href="/privacy">gizlilik sayfası</a> anlatır.</p>
+{{ script() }}
+{% endblock %}

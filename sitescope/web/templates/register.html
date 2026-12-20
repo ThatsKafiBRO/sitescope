@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_account_forms.html" import field, answer, submit, script %}
+{% block title %}Kayıt ol – SiteScope{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold">Kayıt ol</h1>
+<p class="mt-2 text-slate-700">Kayıttan sonra adresinize bir doğrulama e-postası gelir; denetim başlatmak için adresinizi doğrulamanız gerekir.</p>
+
+<form data-api="/auth/register" class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
+  {{ field("eposta", "email", "E-posta adresi", "email", "email") }}
+  {{ field("ad", "display_name", "Görünen ad (isteğe bağlı)", "text", "nickname", required=false) }}
+  {{ field("sifre", "password", "Şifre", "password", "new-password") }}
+  {{ submit("Kayıt ol") }}
+  {{ answer() }}
+</form>
+
+<p class="mt-6">Hesabınız var mı? <a class="underline" href="/login">Giriş yapın</a>.</p>
+<p class="mt-2">Hangi verinin saklandığını <a class="underline" href="/privacy">gizlilik sayfası</a> anlatır.</p>
+{{ script() }}
+{% endblock %}

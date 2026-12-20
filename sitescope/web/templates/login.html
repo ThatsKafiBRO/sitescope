@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_account_forms.html" import field, answer, submit, script %}
+{% block title %}Giriş yap – SiteScope{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold">Giriş yap</h1>
+
+<form data-api="/auth/login" data-next="/" class="mt-6 rounded-lg border border-slate-300 bg-white p-6">
+  {{ field("eposta", "email", "E-posta adresi", "email", "email") }}
+  {{ field("sifre", "password", "Şifre", "password", "current-password") }}
+  {{ submit("Giriş yap") }}
+  {{ answer() }}
+</form>
+
+{% if providers %}
+<h2 class="mt-8 text-xl font-semibold">Başka bir hesapla giriş</h2>
+<ul class="mt-2">
+  {% for key, name in providers.items() %}
+  <li class="mt-1"><a class="underline" href="/auth/{{ key }}">{{ name }} ile giriş yap</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<p class="mt-6"><a class="underline" href="/auth/reset">Şifremi unuttum</a></p>
+<p class="mt-2">Hesabınız yok mu? <a class="underline" href="/register">Kayıt olun</a>.</p>
+{{ script() }}
+{% endblock %}

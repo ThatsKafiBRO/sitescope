@@ -9,10 +9,27 @@
 <body class="min-h-screen bg-slate-50 text-slate-900">
   <a href="#icerik" class="skip-link">İçeriğe atla</a>
   <header class="border-b border-slate-300 bg-white">
-    <p class="mx-auto max-w-4xl px-4 py-3 text-lg font-semibold">SiteScope</p>
+    <div class="mx-auto max-w-4xl px-4 py-3">
+      <p class="text-lg font-semibold">SiteScope</p>
+      {% if request.app.state.account_pages %}
+      <nav aria-label="Hesap">
+        <ul>
+          {% if request.state.user %}
+          <li class="inline-block"><a class="inline-block py-1 underline" href="/account">Hesap</a></li>
+          {% else %}
+          <li class="inline-block"><a class="inline-block py-1 underline" href="/login">Giriş yap</a></li>
+          <li class="inline-block px-3"><a class="inline-block py-1 underline" href="/register">Kayıt ol</a></li>
+          {% endif %}
+        </ul>
+      </nav>
+      {% endif %}
+    </div>
   </header>
   <main id="icerik" tabindex="-1" class="mx-auto max-w-4xl px-4 py-8">
     {% block content %}{% endblock %}
   </main>
+  <footer class="mx-auto max-w-4xl px-4 py-3 text-sm">
+    <a class="inline-block py-1 underline" href="/privacy">Gizlilik</a>
+  </footer>
 </body>
 </html>
