@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import socket
+import ssl
 from collections.abc import Awaitable, Callable
 from urllib.parse import urljoin, urlsplit
 
@@ -60,6 +61,36 @@ class HttpxClient:
         async with self._client() as client:
             statuses = await asyncio.gather(*(status(client, url) for url in urls))
         return {url: code for url, code in zip(urls, statuses) if code is not None}
+
+    async def certificate_valid(self, url: str) -> bool | None:
+        """TLS handshake with an https address: is its certificate valid for the name?
+
+        None when no handshake ran: address refused, nothing listening, time limit.
+        """
+        try:
+            target = await self._checked_target(url)
+            if target is None:
+                return None
+            url, host, _, ips = target
+            port = urlsplit(url).port or _DEFAULT_PORTS["https"]
+            for ip in ips:
+                try:
+                    async with asyncio.timeout(self._timeout):
+                        _, writer = await asyncio.open_connection(
+                            ip,
+                            port,
+                            ssl=ssl.create_default_context(),
+                            server_hostname=host,
+                        )
+                except ssl.SSLCertVerificationError:
+                    return False
+                except (OSError, TimeoutError):
+                    continue
+                writer.close()
+                return True
+        except OSError:  # the name did not resolve
+            pass
+        return None
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
