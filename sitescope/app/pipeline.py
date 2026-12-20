@@ -151,6 +151,7 @@ async def audit_site(
     probe: SiteProber | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    previous: list[str] | None = None,
 ) -> SiteAudit:
     """Discover the pages, open them one by one and judge each as it arrives.
 
@@ -162,6 +163,8 @@ async def audit_site(
     links and ``probe`` asks the site its three questions only when a selected rule
     reads them. ``max_text_bytes`` bounds robots.txt and
     each sitemap. Once ``time_limit_seconds`` have passed no further page is opened.
+    ``previous`` is the page list kept from the site's first audit; it is audited
+    again instead of a newly discovered one.
     ValueError when the address is not plain http(s); AuditFailed as in the
     module table.
     """
@@ -197,6 +200,7 @@ async def audit_site(
             pages_html={start.url: start.html} if start else {},
             sitemap_urls=sitemap_urls or [],
             max_pages=max_pages,
+            previous=previous,
         )
         if note:
             raise AuditFailed(note)

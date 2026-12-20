@@ -14,6 +14,7 @@ class MemoryStorage:
         self._owners: dict[str, str | None] = {}
         self._unfinished: dict[str, str] = {}  # audit id -> status
         self._sites: dict[tuple[str, str], datetime] = {}
+        self._pages: dict[tuple[str, str], list[str]] = {}
 
     async def save_user(self, user: User) -> None:
         self._users[user.id] = user
@@ -66,6 +67,15 @@ class MemoryStorage:
     async def record_site(self, user_id: str, host: str, at: datetime) -> None:
         key = (user_id, host)
         self._sites[key] = max(at, self._sites.get(key, at))
+
+    async def save_site_pages(
+        self, user_id: str, host: str, pages: list[str], at: datetime
+    ) -> None:
+        self._sites.setdefault((user_id, host), at)
+        self._pages[user_id, host] = list(pages)
+
+    async def site_pages(self, user_id: str, host: str) -> list[str] | None:
+        return self._pages.get((user_id, host))
 
     async def sites_since(self, user_id: str, since: datetime) -> set[str]:
         return {

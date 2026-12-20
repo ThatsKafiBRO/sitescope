@@ -235,6 +235,28 @@ async def test_recording_an_older_visit_does_not_move_a_site_back(
     assert await storage.sites_since("u1", NOW - timedelta(days=1)) == {"a.test"}
 
 
+async def test_the_page_list_of_a_site_is_kept_and_read_back(
+    storage: Storage,
+) -> None:
+    pages = ["https://a.test/", "https://a.test/about"]
+    await storage.save_user(USER)
+    await storage.record_site("u1", "a.test", NOW)
+    assert await storage.site_pages("u1", "a.test") is None
+
+    await storage.save_site_pages("u1", "a.test", pages, NOW - timedelta(days=8))
+    await storage.save_site_pages("u1", "new.test", ["https://new.test/"], NOW)
+    await storage.record_site("u1", "a.test", NOW)
+
+    assert await storage.site_pages("u1", "a.test") == pages
+    assert await storage.site_pages("u1", "other.test") is None
+    assert await storage.site_pages("nobody", "a.test") is None
+    # Keeping the list of a known site does not move its audit time.
+    assert await storage.sites_since("u1", NOW - timedelta(days=1)) == {
+        "a.test",
+        "new.test",
+    }
+
+
 async def test_audit_scores_are_columns_and_pages_carry_their_findings(
     sql_storage: SqlStorage, result: AuditResult
 ) -> None:

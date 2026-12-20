@@ -74,6 +74,16 @@ class Storage(Protocol):
         """Note that the user audited this site at the given time."""
         ...
 
+    async def save_site_pages(
+        self, user_id: str, host: str, pages: list[str], at: datetime
+    ) -> None:
+        """Keep the page list of the user's site; ``at`` dates a site not noted yet."""
+        ...
+
+    async def site_pages(self, user_id: str, host: str) -> list[str] | None:
+        """The kept page list of the user's site; None when there is none."""
+        ...
+
     async def sites_since(self, user_id: str, since: datetime) -> set[str]:
         """Distinct sites the user audited since the given time; quotas count these."""
         ...

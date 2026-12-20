@@ -6,6 +6,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import version
 from urllib.parse import urlsplit
@@ -144,8 +145,8 @@ class AuditLine:
     _cache: AuditCache = field(init=False)
     # The page list of the last audit of a start address and page count: the cache
     # key holds the list, and it is known only after discovery.
-    # shortcut: kept in this process like the cache; read the stored list instead
-    # once storage keeps the page list of a site.
+    # shortcut: kept in this process like the cache. A member's site has its kept
+    # list in storage instead; a visitor has no account to keep one under.
     _plans: dict[tuple[str, int], tuple[str, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -188,9 +189,20 @@ class AuditLine:
     ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
-            result = await self._audit(request, publish, max_pages)
+            # The page list of a member's site is fixed at its first audit.
+            asked = normalize(request.url)
+            kept = (
+                await self.storage.site_pages(user_id, asked.host) if user_id else None
+            )
+            # A list kept for another start address of the site is not this audit's.
+            previous = kept if kept and kept[0] == asked.start_url else None
+            result = await self._audit(request, publish, max_pages, previous)
             publish("step", {"step": "save"})
             await self.storage.save_audit(audit_id, user_id, result)
+            if user_id and kept is None:
+                await self.storage.save_site_pages(
+                    user_id, asked.host, result.plan.pages, datetime.now(UTC)
+                )
         except AuditFailed as error:
             publish("error", {"message": str(error)})
             raise
@@ -202,7 +214,11 @@ class AuditLine:
         publish("done", {"score": card.score, "max_score": card.max_score})
 
     async def _audit(
-        self, request: AuditRequest, publish: Callable[..., None], max_pages: int
+        self,
+        request: AuditRequest,
+        publish: Callable[..., None],
+        max_pages: int,
+        previous: list[str] | None = None,
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
         # The two linked audits of both views are one crawl; the line runs them in
@@ -212,7 +228,9 @@ class AuditLine:
         versions = _versions()
         key = CacheKey(
             host=asked.host,
-            pages=self._plans.get((asked.start_url, max_pages), ()),
+            pages=tuple(previous[:max_pages])
+            if previous
+            else self._plans.get((asked.start_url, max_pages), ()),
             categories=frozenset(request.categories),
             viewport=request.viewport,
             profile=versions["profile"],
@@ -267,6 +285,7 @@ class AuditLine:
             ),
             time_limit_seconds=self.time_limit_seconds,
             clock=self.clock,
+            previous=previous,
         )
         for rule in audit.site_results:
             publish(

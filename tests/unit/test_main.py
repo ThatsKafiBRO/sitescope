@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -175,6 +176,61 @@ async def test_the_line_skips_the_pages_left_when_the_time_limit_passes() -> Non
     assert "Süre sınırı doldu" in str(skipped[-1])
     # Stored under the account that asked, so it is still theirs after a restart.
     assert await storage.audits_of("u1") == [audit_id]
+
+
+async def _audited(line: AuditLine, user_id: str | None) -> list[str]:
+    audit_id = await line.start(
+        AuditRequest(url="http://multipage.test", categories=["A"], viewport="mobile"),
+        user_id,
+    )
+    while (status := line.status(audit_id)) and status.status != "done":
+        assert status.status != "failed"
+        await asyncio.sleep(0)
+    result = await line.storage.get_audit(audit_id)
+    assert result is not None
+    return result.plan.pages
+
+
+def _line(storage: MemoryStorage) -> AuditLine:
+    return AuditLine(
+        browser=FakeBrowser(SNAPSHOTS),
+        http=FakeHttp({}),
+        storage=storage,
+        events=AuditEvents(),
+        profile=load_profile(),
+        max_pages=5,
+        site_limit=SiteRateLimit(storage),
+    )
+
+
+async def test_the_first_page_list_of_a_members_site_is_kept() -> None:
+    visited = MemoryStorage()
+    await _audited(_line(visited), None)
+    assert visited._pages == {}  # a visitor has no account to keep a list under
+
+    storage = MemoryStorage()
+    first = await _audited(_line(storage), "u1")
+    assert len(first) == 5
+    assert await storage.site_pages("u1", "multipage.test") == first
+
+
+async def test_a_member_is_audited_on_the_kept_page_list_of_the_site() -> None:
+    storage = MemoryStorage()
+    kept = ["http://multipage.test/", "http://multipage.test/iletisim.html"]
+    await storage.save_site_pages("u1", "multipage.test", kept, datetime.now(UTC))
+
+    assert await _audited(_line(storage), "u1") == kept
+    # The list is fixed at the first audit: a later one does not replace it.
+    assert await storage.site_pages("u1", "multipage.test") == kept
+
+
+async def test_a_kept_list_of_another_start_address_is_not_used() -> None:
+    storage = MemoryStorage()
+    kept = ["http://multipage.test/iletisim.html", "http://multipage.test/"]
+    await storage.save_site_pages("u1", "multipage.test", kept, datetime.now(UTC))
+
+    assert len(await _audited(_line(storage), "u1")) == 5
+    assert await storage.site_pages("u1", "multipage.test") == kept
 
 
 async def valid_certificate(url: str) -> bool | None:

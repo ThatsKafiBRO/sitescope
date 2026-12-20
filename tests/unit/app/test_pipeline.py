@@ -183,3 +183,31 @@ async def test_the_chosen_viewport_reaches_the_browser_and_the_mobile_rule() -> 
     assert browser.opened == ["desktop"]
     [result] = audit.pages[0].results
     assert "Masaüstü görünümünde" in result.explanation
+
+
+class ChangedMenuBrowser(ViewportBrowser):
+    """Every page links to a page the site did not have at its first audit."""
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        page = _page(url)
+        return page.model_copy(update={"html": '<nav><a href="/new">Yeni</a></nav>'})
+
+
+async def test_a_previous_page_list_is_audited_again_after_the_menu_changed() -> None:
+    registry.register(PageRule)
+
+    async def audit(previous: list[str] | None) -> list[str]:
+        result = await audit_site(
+            HOME,
+            ["A"],
+            browser=ChangedMenuBrowser(),
+            http=FakeHttp({}),
+            max_pages=5,
+            max_text_bytes=1000,
+            previous=previous,
+        )
+        assert [page.url for page in result.pages] == result.plan.pages
+        return result.plan.pages
+
+    assert await audit(None) == [HOME, "https://example.com/new"]
+    assert await audit([HOME, ABOUT]) == [HOME, ABOUT]

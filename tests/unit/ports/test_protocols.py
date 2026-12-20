@@ -96,6 +96,14 @@ class FakeStorage:
     async def record_site(self, user_id: str, host: str, at: datetime) -> None:
         return None
 
+    async def save_site_pages(
+        self, user_id: str, host: str, pages: list[str], at: datetime
+    ) -> None:
+        return None
+
+    async def site_pages(self, user_id: str, host: str) -> list[str] | None:
+        return None
+
     async def sites_since(self, user_id: str, since: datetime) -> set[str]:
         return set()
 

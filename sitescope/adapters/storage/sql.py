@@ -172,6 +172,29 @@ class SqlStorage:
             if known is None or at > known:
                 await _upsert(conn, user_sites, key, {"last_audited_at": at})
 
+    async def save_site_pages(
+        self, user_id: str, host: str, pages: list[str], at: datetime
+    ) -> None:
+        where = [user_sites.c.user_id == user_id, user_sites.c.host == host]
+        async with self.engine.begin() as conn:
+            kept = await conn.execute(
+                update(user_sites).where(*where).values(pages=pages)
+            )
+            if kept.rowcount == 0:
+                await conn.execute(
+                    insert(user_sites).values(
+                        user_id=user_id, host=host, pages=pages, last_audited_at=at
+                    )
+                )
+
+    async def site_pages(self, user_id: str, host: str) -> list[str] | None:
+        query = select(user_sites.c.pages).where(
+            user_sites.c.user_id == user_id, user_sites.c.host == host
+        )
+        async with self.engine.connect() as conn:
+            pages: list[str] | None = (await conn.execute(query)).scalar_one_or_none()
+        return pages
+
     async def sites_since(self, user_id: str, since: datetime) -> set[str]:
         query = select(user_sites.c.host).where(
             user_sites.c.user_id == user_id, user_sites.c.last_audited_at >= since
