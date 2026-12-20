@@ -1,0 +1,4 @@
+# Referans setinin kaynak sayfaları. Satır başına bir sayfa: adres, boşluk, lisans notu.
+# Yalnızca herkese açık ve lisansı alıntıya uygun sayfalar; lisans notu olmayan satır reddedilir.
+#
+# TODO: kaynak sayfalar seçilecek (50 paragraf ve 50 alternatif metin çıkacak kadar).
