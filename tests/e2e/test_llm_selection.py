@@ -10,12 +10,13 @@ from pydantic import BaseModel, SecretStr
 
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
-from sitescope.adapters.llm import gemini
+from sitescope.adapters.llm import claude, gemini
 from sitescope.adapters.llm.off import OffClient
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.config import Settings
 from sitescope.main import build_app
 from sitescope.ports.llm import LLMTask, LLMUnavailable
+from sitescope.ports.storage import User
 
 
 class Review(BaseModel):
@@ -96,3 +97,61 @@ async def test_timeout_setting_cuts_a_provider_call_short(
 
     with pytest.raises(LLMUnavailable):
         await app.state.llm.run(TASK)
+
+
+async def test_spent_gemini_quota_reaches_claude_only_for_an_account_with_access(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    class SpentGemini:
+        def __init__(self, *, api_key: str) -> None:
+            self.aio = SimpleNamespace(models=SimpleNamespace(generate_content=self.go))
+
+        async def go(self, **kwargs: Any) -> Any:
+            raise gemini.errors.ClientError(
+                429, {"error": {"status": "RESOURCE_EXHAUSTED", "message": "quota"}}
+            )
+
+    class FakeClaude:
+        def __init__(self, *, api_key: str) -> None:
+            self.api_key = api_key
+            self.messages = SimpleNamespace(parse=self.go)
+
+        async def go(self, **kwargs: Any) -> Any:
+            seen.append({"api_key": self.api_key, "model": kwargs["model"]})
+            return SimpleNamespace(
+                parsed_output=Review(score=3),
+                usage=SimpleNamespace(input_tokens=5, output_tokens=2),
+            )
+
+    monkeypatch.setattr(gemini.genai, "Client", SpentGemini)
+    monkeypatch.setattr(claude, "AsyncAnthropic", FakeClaude)
+    app = _app(
+        Settings(
+            _env_file=None,
+            llm="auto",
+            gemini_api_key=SecretStr("gemini-key"),
+            anthropic_api_key=SecretStr("claude-key"),
+            claude_model="claude-from-settings",
+            allowlist="lead@example.test",
+        ),
+        tmp_path,
+    )
+    lead = User(
+        id="u1", email="lead@example.test", display_name="L", email_verified=True
+    )
+    member = User(
+        id="u2", email="member@example.test", display_name="M", email_verified=True
+    )
+
+    with pytest.raises(LLMUnavailable):
+        await app.state.llm_for(member).run(TASK)
+    assert seen == []  # a standard member never spends on Claude
+
+    assert await app.state.llm_for(lead).run(TASK) == Review(score=3)
+    assert seen == [{"api_key": "claude-key", "model": "claude-from-settings"}]
+    assert app.state.llm_for(lead).last_usage == ("claude-from-settings", 5, 2)
+
+    # Without a session there is no AI at all.
+    assert isinstance(app.state.llm_for(None), OffClient)

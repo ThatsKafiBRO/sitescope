@@ -15,6 +15,8 @@ from fastapi import FastAPI, HTTPException, Request
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.http.probes import CertificateCheck, check_links, run_probes
+from sitescope.adapters.llm.claude import ClaudeClient
+from sitescope.adapters.llm.fallback import select_client
 from sitescope.adapters.llm.gemini import GeminiClient
 from sitescope.adapters.llm.off import OffClient
 from sitescope.adapters.storage import SqlStorage
@@ -377,17 +379,24 @@ def _publish_rules(
         )
 
 
-def build_llm(settings: Settings) -> LLMClient:
-    """The AI client the settings select."""
-    # shortcut: "auto" is Gemini alone and "claude" and "mock" are off here; give
-    # them their own clients once the Claude and fallback adapters exist.
-    if settings.llm in ("gemini", "auto"):
-        return GeminiClient(
+def build_llm(settings: Settings, *, privileged: bool = False) -> LLMClient:
+    """The AI client the settings select; Claude only for an account with access."""
+    # shortcut: "mock" is off here; give it its client once the recordings are wired.
+    if settings.llm == "off" or settings.llm == "mock":
+        return OffClient()
+    anthropic_key = settings.anthropic_api_key.get_secret_value()
+    return select_client(
+        settings.llm,
+        privileged=privileged and bool(anthropic_key),  # no key, no Claude
+        gemini=lambda: GeminiClient(
             settings.gemini_api_key.get_secret_value(),
             settings.gemini_model,
             settings.llm_timeout_seconds,
-        )
-    return OffClient()
+        ),
+        claude=lambda: ClaudeClient(
+            anthropic_key, settings.claude_model, settings.llm_timeout_seconds
+        ),
+    )
 
 
 async def audit_once(
@@ -509,6 +518,13 @@ def build_app(
     app.state.events = events
     # The AI steps are not in the line yet; they take their client from here.
     app.state.llm = build_llm(settings)
+    with_access = build_llm(settings, privileged=True)
+    by_level: dict[str, LLMClient] = {
+        "anonymous": OffClient(),  # no AI without a session
+        "standard": app.state.llm,
+        "privileged": with_access,
+    }
+    app.state.llm_for = lambda user: by_level[quotas.level(user)]
     add_api(app, line, storage, events, admit)
     add_events(app, events)
 

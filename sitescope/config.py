@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # The model the provider library's own examples name.
     # TODO: confirm it is on the project's free tier with the first live run.
     gemini_model: str = "gemini-3.8-flash"
+    # Claude Haiku 5.5: the paid fallback and option of accounts with access.
+    claude_model: str = "claude-haiku-5-5"
     # Not from the architecture document, which gives no limit for an AI call.
     # TODO: set from the measured duration of live calls.
     llm_timeout_seconds: int = 60
