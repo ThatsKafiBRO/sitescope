@@ -1,0 +1,21 @@
+{
+  "readability_score": 1,
+  "problem_sentences": [
+    {
+      "sentence": "Firmamız müşterilerine en iyi hizmeti sunmak amacıyla kurulmuş olup sektördeki yenilikleri yakından takip ederek ve müşteri memnuniyetini ön planda tutarak faaliyetlerini sürdürmektedir.",
+      "reason": "Cümle çok uzun ve birkaç düşünceyi tek cümlede topluyor."
+    }
+  ],
+  "language_issues": [
+    {
+      "kind": "spelling",
+      "text": "ulaşabilrsiniz",
+      "suggestion": "ulaşabilirsiniz"
+    },
+    {
+      "kind": "mixed_language",
+      "text": "Our team is hazır",
+      "suggestion": "Ekibimiz hazır"
+    }
+  ]
+}

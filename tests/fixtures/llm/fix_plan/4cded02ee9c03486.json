@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "priority": 1,
+      "rule_id": "A1",
+      "title": "Logoya alternatif metin ekleyin",
+      "steps": "Görsel etiketine, görselin ne gösterdiğini anlatan bir alt özniteliği ekleyin.",
+      "example_code": "<img src=\"logo.svg\" alt=\"Site logosu\">"
+    },
+    {
+      "priority": 2,
+      "rule_id": "B1",
+      "title": "Gizlilik sayfasına meta açıklama ekleyin",
+      "steps": "Sayfanın head bölümüne sayfayı özetleyen bir meta açıklama ekleyin.",
+      "example_code": "<meta name=\"description\" content=\"Kişisel verilerinizi yalnızca sipariş işlemleri için kullanırız.\">"
+    }
+  ],
+  "meta_descriptions": [
+    {
+      "url": "http://flawed.test/gizlilik.html",
+      "description": "Kişisel verilerinizi yalnızca sipariş işlemleri için kullanırız."
+    }
+  ]
+}
