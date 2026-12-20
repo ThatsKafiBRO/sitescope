@@ -26,8 +26,10 @@ from sitescope.core.models import (
     CategoryScore,
     Finding,
     Model,
+    ScoreCard,
     Viewport,
 )
+from sitescope.core.scoring import TrendChange, compare_scorecards
 from sitescope.core.urlguard import normalize
 from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.auth import SESSION_COOKIE, current_user
@@ -182,10 +184,18 @@ class TrendPoint(Model):
     model_changed: bool = False
 
 
+class TrendStep(TrendChange):
+    """From one full audit to the next one: did the score move, and which rules."""
+
+    before: str
+    after: str
+
+
 class ViewTrend(Model):
     viewport: Viewport
     # Full audits only: a partial audit's total is not the site's score.
     overall: list[TrendPoint]
+    changes: list[TrendStep]  # one per pair of consecutive points of overall
     categories: dict[Category, list[TrendPoint]]  # only the audited ones
 
 
@@ -222,11 +232,22 @@ def _add(
 def _trend(viewport: Viewport, audits: list[tuple[str, AuditResult]]) -> ViewTrend:
     """The series of one view from its audits, oldest first."""
     overall: list[TrendPoint] = []
+    changes: list[TrendStep] = []
+    last_full: tuple[str, ScoreCard] | None = None
     by_category: dict[Category, list[TrendPoint]] = {}
     for audit_id, result in audits:
         card, models = result.scorecard, _models(result)
         if set(result.request.categories) == set(_CATEGORIES):
             _add(overall, audit_id, card.score, card.max_score, models)
+            if last_full:
+                changes.append(
+                    TrendStep(
+                        before=last_full[0],
+                        after=audit_id,
+                        **compare_scorecards(last_full[1], card).model_dump(),
+                    )
+                )
+            last_full = (audit_id, card)
         for part in card.categories:
             _add(
                 by_category.setdefault(part.category, []),
@@ -238,6 +259,7 @@ def _trend(viewport: Viewport, audits: list[tuple[str, AuditResult]]) -> ViewTre
     return ViewTrend(
         viewport=viewport,
         overall=overall,
+        changes=changes,
         categories={c: by_category[c] for c in _CATEGORIES if c in by_category},
     )
 
