@@ -53,7 +53,14 @@ Gizli olmayan iki ayar verilir: `SITESCOPE_LLM` (varsayılan `auto`) ve `SITESCO
 olmadan bütün istekler Cloud Run'ın kendi adresinden gelmiş görünür ve kayıt ile denetim sınırları herkese birden
 uygulanır; ayar açıkken uygulama ziyaretçi adresini `X-Forwarded-For` başlığının son değerinden okur (öncekileri
 istemci kendisi yazabilir, okunmaz). TODO (Y84: yayında, Cloud Run'ın ziyaretçi adresini son değer olarak eklediği
-ve iki ayrı ağdan gelen ziyaretçinin ayrı sayıldığı denenecek). Öteki ayarlar `.env.example`'daki başlangıç
+ve iki ayrı ağdan gelen ziyaretçinin ayrı sayıldığı denenecek).
+
+Aynı ayar şemayı da düzeltir. Cloud Run TLS'i kendisi sonlandırır ve konteynere düz `http` ile gelir; uygulama
+şemayı bağlantıdan okursa stil ve betik bağlantılarını `http://` ile yazar, tarayıcı da `https` sayfada bunları
+karışık içerik sayıp yüklemez (sayfa stilsiz görünür). Ayar açıkken şema `X-Forwarded-Proto` başlığının son
+değerinden okunur; `http` ya da `https` dışındaki değer yok sayılır. Ayar kapalıyken iki başlık da okunmaz.
+
+Öteki ayarlar `.env.example`'daki başlangıç
 değerleriyle çalışır; `SITESCOPE_ALLOW_PRIVATE_HOSTS` yayında hiç verilmez.
 
 ## Veritabanı bağlantısı

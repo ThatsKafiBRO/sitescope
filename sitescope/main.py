@@ -609,24 +609,35 @@ def build_mailer(settings: Settings) -> Mailer | None:
 def proxied(inner: ASGIApp) -> ASGIApp:
     """Behind a proxy every connection comes from the proxy; the visitor's address is
     the last X-Forwarded-For value, the one the proxy appended. The values before it
-    came with the request, so a client can write them and they are not read."""
+    came with the request, so a client can write them and they are not read.
+
+    The proxy ends TLS and asks the server over plain http; the scheme the visitor
+    used is the last X-Forwarded-Proto value, read the same way. The links and
+    redirects the application writes with its own address follow it."""
+
+    def last_of(scope: Scope, header: bytes) -> str:
+        values = [
+            value.decode("latin-1")
+            for name, value in scope["headers"]
+            if name == header
+        ]
+        return ",".join(values).rpartition(",")[2].strip()
 
     # TODO: confirm on Cloud Run that its front end appends the visitor's address
     # last; a load balancer in front of the service would add one more value.
     async def addressed(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in ("http", "websocket"):
-            forwarded = [
-                value.decode("latin-1")
-                for name, value in scope["headers"]
-                if name == b"x-forwarded-for"
-            ]
-            last = ",".join(forwarded).rpartition(",")[2].strip()
+            last = last_of(scope, b"x-forwarded-for")
             try:
                 ipaddress.ip_address(last)
             except ValueError:
                 pass  # no header, or not an address: the connection's own stays
             else:
                 scope = {**scope, "client": (last, 0)}
+        if scope["type"] == "http":
+            scheme = last_of(scope, b"x-forwarded-proto").lower()
+            if scheme in ("http", "https"):  # anything else: the connection's own
+                scope = {**scope, "scheme": scheme}
         await inner(scope, receive, send)
 
     return addressed
