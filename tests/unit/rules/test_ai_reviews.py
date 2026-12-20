@@ -1,6 +1,8 @@
 """What the two review tasks send for a page, and what comes back for the rules."""
 
+import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
@@ -88,3 +90,16 @@ async def test_a_page_without_a_recording_is_an_error_not_a_model_call() -> None
             EXTRACT,
             page_snapshot(URL, "<p>Kaydı olmayan metin.</p>"),
         )
+
+
+async def test_a_page_cut_at_the_text_limit_is_logged_without_its_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def cut(html: str) -> SimpleNamespace:
+        return SimpleNamespace(text="Gizli sayfa metni.", truncated=True, images=())
+
+    with caplog.at_level(logging.WARNING):
+        await review_page(OffClient(), cut, page_snapshot(URL, "<p>x</p>"))
+
+    assert URL in caplog.text
+    assert "Gizli" not in caplog.text

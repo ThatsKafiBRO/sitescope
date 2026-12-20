@@ -7,6 +7,7 @@ from rule_pages import (
     HEAVY_SENTENCE,
     URL,
     evaluate_page,
+    evaluate_site,
     evaluate_snapshot,
     page_snapshot,
     recorded_page,
@@ -107,3 +108,16 @@ def test_visible_text_leaves_out_scripts_and_styles() -> None:
     )
 
     assert visible_text(html) == "Bir iki üç"
+
+
+def test_visible_text_of_a_page_without_a_body_is_empty() -> None:
+    assert visible_text("<frameset><frame src='a.html'></frameset>") == ""
+
+
+@pytest.mark.parametrize("rule_id", ["E1", "E2", "E4"])
+async def test_an_ai_rule_run_without_a_page_is_refused(rule_id: str) -> None:
+    registry.load_rules()
+    (rule,) = [r for r in registry.select(["E"], "page") if r.id == rule_id]
+
+    with pytest.raises(ValueError, match="need a page"):
+        await evaluate_site(rule, [])
