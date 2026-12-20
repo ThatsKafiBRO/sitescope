@@ -4,7 +4,14 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
-from rule_pages import FLAWED_ALT_HTML, RECORDINGS, URL, page_snapshot, recorded_page
+from rule_pages import (
+    EXTRACT,
+    FLAWED_ALT_HTML,
+    RECORDINGS,
+    URL,
+    page_snapshot,
+    recorded_page,
+)
 
 from sitescope.adapters.llm.mock import MissingRecording, MockClient
 from sitescope.adapters.llm.off import OffClient
@@ -24,18 +31,16 @@ class Counting(MockClient):
         return await super().run(task)
 
 
-def test_content_review_input_is_the_visible_text_of_the_page() -> None:
-    page = page_snapshot(URL, "<p>Bir iki.</p><script>var x;</script>")
-
-    review_input = content_review.page_input(page)
+def test_content_review_input_is_the_extracted_text_of_the_page() -> None:
+    review_input = content_review.page_input(URL, "Bir iki.")
 
     assert review_input is not None
     assert (review_input.url, review_input.text) == (URL, "Bir iki.")
-    assert content_review.page_input(page_snapshot(URL, "<script>x</script>")) is None
+    assert content_review.page_input(URL, "") is None
 
 
 def test_alt_review_input_lists_each_alternative_with_its_surroundings() -> None:
-    review_input = alt_review.page_input(page_snapshot(URL, FLAWED_ALT_HTML))
+    review_input = alt_review.page_input(EXTRACT(FLAWED_ALT_HTML).images)
 
     assert review_input.images == [
         ImageAlt(
@@ -54,7 +59,7 @@ def test_alt_review_input_lists_each_alternative_with_its_surroundings() -> None
 async def test_a_page_is_reviewed_with_one_call_for_each_task() -> None:
     client = Counting(RECORDINGS)
 
-    answers = await review_page(client, recorded_page("good/index"))
+    answers = await review_page(client, EXTRACT, recorded_page("good/index"))
 
     assert client.tasks == ["content_review", "alt_review"]
     assert set(answers) == {"content_review", "alt_review"}
@@ -66,18 +71,20 @@ async def test_a_page_is_reviewed_with_one_call_for_each_task() -> None:
 async def test_a_page_without_text_alternatives_costs_no_alt_review_call() -> None:
     client = Counting(RECORDINGS)
 
-    answers = await review_page(client, recorded_page("good/gizlilik"))
+    answers = await review_page(client, EXTRACT, recorded_page("good/gizlilik"))
 
     assert client.tasks == ["content_review"]
     assert answers["alt_review"] == {"reviews": []}
 
 
 async def test_with_the_ai_off_there_is_no_answer_for_the_rules() -> None:
-    assert await review_page(OffClient(), recorded_page("good/index")) == {}
+    assert await review_page(OffClient(), EXTRACT, recorded_page("good/index")) == {}
 
 
 async def test_a_page_without_a_recording_is_an_error_not_a_model_call() -> None:
     with pytest.raises(MissingRecording):
         await review_page(
-            MockClient(RECORDINGS), page_snapshot(URL, "<p>Kaydı olmayan metin.</p>")
+            MockClient(RECORDINGS),
+            EXTRACT,
+            page_snapshot(URL, "<p>Kaydı olmayan metin.</p>"),
         )

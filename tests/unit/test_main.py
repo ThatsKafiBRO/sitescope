@@ -197,6 +197,7 @@ async def test_the_line_skips_the_pages_left_when_the_time_limit_passes() -> Non
         events=events,
         profile=load_profile(),
         max_pages=5,
+        max_page_text_chars=20_000,
         site_limit=SiteRateLimit(storage),
         time_limit_seconds=25,
         clock=lambda: browser.seconds,
@@ -251,6 +252,7 @@ def _line(storage: MemoryStorage) -> AuditLine:
         events=AuditEvents(),
         profile=load_profile(),
         max_pages=5,
+        max_page_text_chars=20_000,
         site_limit=SiteRateLimit(storage),
     )
 

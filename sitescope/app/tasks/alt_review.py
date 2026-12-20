@@ -1,10 +1,12 @@
 """alt_review: is each text alternative adequate, judged from the text around the image."""
 
+from collections.abc import Sequence
+
 from pydantic import Field
 
 from sitescope.app.tasks import load_prompt
-from sitescope.core.models import Model, PageSnapshot
-from sitescope.core.rules.e2 import described_images
+from sitescope.core.models import Model
+from sitescope.core.rules.e2 import DescribedImage
 from sitescope.ports.llm import LLMTask
 
 NAME = "alt_review"
@@ -31,12 +33,12 @@ class AltReviewOutput(Model):
     reviews: list[AltVerdict]
 
 
-def page_input(page: PageSnapshot) -> AltReviewInput:
+def page_input(images: Sequence[DescribedImage]) -> AltReviewInput:
     """What is sent for the page: its text alternatives in the order the rule reads."""
     return AltReviewInput(
         images=[
             ImageAlt(file_name=image.file_name, alt=image.alt, context=image.context)
-            for image in described_images(page.html)
+            for image in images
         ]
     )
 
