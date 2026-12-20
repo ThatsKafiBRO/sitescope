@@ -37,6 +37,7 @@ from sitescope.core.models import (
     LinkCheck,
     PageSnapshot,
     PerfMetrics,
+    Probes,
     RuleResult,
     SiteSnapshot,
     Viewport,
@@ -89,6 +90,9 @@ OnPage = Callable[[PageOutcome], Awaitable[None]]
 # Probes the internal links of the collected pages; wired in the composition root.
 LinkChecker = Callable[[Sequence[PageSnapshot]], Awaitable[list[LinkCheck]]]
 
+# Probes the site once over plain HTTP, from its start address; wired there too.
+SiteProber = Callable[[str], Awaitable[Probes]]
+
 ViewportChoice = Literal["mobile", "desktop", "both"]
 
 
@@ -109,10 +113,13 @@ def linked_audits(
         request = AuditRequest(url=url, categories=categories, viewport=viewport)
         return AuditGroup(id=None, requests=[request])
     views: tuple[Viewport, ...] = ("mobile", "desktop")
+    group_id = str(uuid.uuid4())
     return AuditGroup(
-        id=str(uuid.uuid4()),
+        id=group_id,
         requests=[
-            AuditRequest(url=url, categories=categories, viewport=view)
+            AuditRequest(
+                url=url, categories=categories, viewport=view, group_id=group_id
+            )
             for view in views
         ],
     )
@@ -141,17 +148,23 @@ async def audit_site(
     viewport: Viewport = "mobile",
     perflab: PerfLab | None = None,
     check_links: LinkChecker | None = None,
+    probe: SiteProber | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    previous: list[str] | None = None,
 ) -> SiteAudit:
     """Discover the pages, open them one by one and judge each as it arrives.
 
     Page rules run right after their page is collected and ``on_page`` is awaited with
     the outcome; site rules run once after the last page. Only what the rules of the
     selected categories need is collected, as in the module table: ``perflab`` measures
-    the planned pages in the chosen viewport and ``check_links`` probes the internal
-    links only when a selected rule reads them. ``max_text_bytes`` bounds robots.txt and
+    the planned pages in the chosen viewport, which is also the screen the pages open
+    in and what the mobile rule is told, and ``check_links`` probes the internal
+    links and ``probe`` asks the site its three questions only when a selected rule
+    reads them. ``max_text_bytes`` bounds robots.txt and
     each sitemap. Once ``time_limit_seconds`` have passed no further page is opened.
+    ``previous`` is the page list kept from the site's first audit; it is audited
+    again instead of a newly discovered one.
     ValueError when the address is not plain http(s); AuditFailed as in the
     module table.
     """
@@ -162,6 +175,8 @@ async def audit_site(
     site_rules = registry.select(categories, "site")
     site = normalize(start_url)
     started = clock()
+    # The mobile rule scores only its tag in a desktop audit.
+    params = {**params, "B4": {**params.get("B4", {}), "viewport": viewport}}
 
     robots = await http.get_text(urljoin(site.start_url, "/robots.txt"), max_text_bytes)
     robots_txt = robots.text if robots and robots.status == 200 else None
@@ -172,9 +187,7 @@ async def audit_site(
         else None
     )
 
-    # shortcut: the Browser port takes no viewport, so pages open in the adapter's
-    # default one; pass it down once the port accepts it.
-    session = await browser.open_context()
+    session = await browser.open_context(viewport)
     try:
         start = None
         if crawl.robots_allows(robots_txt, site.start_url):
@@ -187,6 +200,7 @@ async def audit_site(
             pages_html={start.url: start.html} if start else {},
             sitemap_urls=sitemap_urls or [],
             max_pages=max_pages,
+            previous=previous,
         )
         if note:
             raise AuditFailed(note)
@@ -241,6 +255,8 @@ async def audit_site(
         snapshot = snapshot.model_copy(
             update={"link_checks": await check_links(collected)}
         )
+    if probe and Need.PROBES in needs:
+        snapshot = snapshot.model_copy(update={"probes": await probe(site.start_url)})
     return SiteAudit(
         plan=plan,
         snapshot=snapshot,

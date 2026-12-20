@@ -11,7 +11,7 @@ from typing import Literal, Protocol
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
-from sitescope.core.models import AuditRequest, AuditResult, Finding, Model
+from sitescope.core.models import AuditRequest, AuditResult, Category, Finding, Model
 from sitescope.core.urlguard import normalize
 from sitescope.ports.storage import Storage, User
 from sitescope.web.auth import SESSION_COOKIE, current_user
@@ -20,6 +20,7 @@ from sitescope.web.events import AuditEvents
 _ACTIVE = ("queued", "running")
 _NOT_FINISHED = "Denetim henüz bitmedi."
 _SIGN_IN = "Önce giriş yapın."
+_BOTH_NEEDS_SIGN_IN = "İki görünüm birden için giriş yapmalısınız."
 
 # What is kept for an account; the privacy page lists these.
 STORED_DATA = (
@@ -41,6 +42,14 @@ class AuditStatus(Model):
 class AuditView(AuditStatus):
     id: str
     result: AuditResult | None = None
+    # Only in the answer that starts both views: the desktop audit of the pair.
+    linked: tuple[str, ...] = ()
+
+
+class AuditStart(Model):
+    url: str
+    categories: list[Category]
+    viewport: Literal["mobile", "desktop", "both"]
 
 
 class PageView(Model):
@@ -62,6 +71,12 @@ class Audits(Protocol):
     async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
         """Put the audit in line for the account (None: a visitor); return its new,
         unguessable id."""
+        ...
+
+    async def start_both(
+        self, url: str, categories: list[Category], user_id: str | None = None
+    ) -> list[str]:
+        """Put the two linked audits of both views in line; their ids, mobile first."""
         ...
 
     def status(self, audit_id: str) -> AuditStatus | None:
@@ -121,7 +136,7 @@ def add_api(
         return {"status": "ok"}
 
     @app.post("/api/audits", status_code=202)
-    async def start_audit(request: AuditRequest, http: Request) -> AuditView:
+    async def start_audit(request: AuditStart, http: Request) -> AuditView:
         try:
             site = normalize(request.url)
         except ValueError as error:
@@ -129,14 +144,26 @@ def add_api(
         user = current_user(http)
         if user is not None and user.id in closed:
             raise HTTPException(status_code=401, detail=_SIGN_IN)
+        if request.viewport == "both" and user is None:
+            raise HTTPException(status_code=401, detail=_BOTH_NEEDS_SIGN_IN)
         if admit is not None:
             # Not the forwarded headers: a client can write them itself.
             address = http.client.host if http.client else "unknown"
+            # Once for both views: the pair counts as one audit.
             await admit(user, site.host, address)
         owner = user.id if user else None
-        audit_id = await audits.start(request, owner)
-        owners[audit_id] = owner
-        return await view(audit_id)
+        if request.viewport == "both":
+            ids = await audits.start_both(request.url, request.categories, owner)
+        else:
+            single = AuditRequest(
+                url=request.url,
+                categories=request.categories,
+                viewport=request.viewport,
+            )
+            ids = [await audits.start(single, owner)]
+        owners.update(dict.fromkeys(ids, owner))
+        started = await view(ids[0])
+        return started.model_copy(update={"linked": tuple(ids[1:])})
 
     @app.get("/api/audits/{audit_id}")
     async def get_audit(audit_id: str) -> AuditView:

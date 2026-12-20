@@ -17,6 +17,7 @@ from sitescope.core.models import (
     LinkCheck,
     PageSnapshot,
     PerfMetrics,
+    RuleExplanation,
     RuleResult,
     SiteRef,
     Viewport,
@@ -70,6 +71,12 @@ def _audit(categories: list[Category]) -> tuple[AuditResult, list[RuleResult]]:
         plan=CrawlPlan(pages=[HOME, ABOUT]),
         scorecard=build_scorecard(results, PROFILE, HOME),
         findings=[f for r in results for f in r.findings],
+        explanations=[
+            RuleExplanation(
+                rule_id=r.rule_id, page_url=r.page_url, explanation=r.explanation
+            )
+            for r in results
+        ],
         versions=VERSIONS,
     )
     return result, results
@@ -117,6 +124,7 @@ def test_a_narrow_request_is_served_from_a_wider_result() -> None:
     assert served == _audit(["A"])[0]
     assert served.scorecard.max_score == PROFILE.rules["A1"].weight
     assert {f.rule_id for f in served.findings} == {"A1"}
+    assert {e.rule_id for e in served.explanations} == {"A1"}
 
 
 def test_a_wider_request_is_not_served_from_a_narrow_result() -> None:
@@ -170,6 +178,7 @@ def test_both_viewports_are_two_linked_audits_under_one_group() -> None:
     assert [r.viewport for r in group.requests] == ["mobile", "desktop"]
     assert all(r.url == HOME and r.categories == ["A"] for r in group.requests)
     assert group.id  # one id for both, and one unit for the quota
+    assert [r.group_id for r in group.requests] == [group.id, group.id]
     assert linked_audits(HOME, ["A"], "both").id != group.id
 
 
@@ -193,7 +202,7 @@ PAGE = PageSnapshot(
 
 
 class OnePage:
-    async def open_context(self) -> BrowserSession:
+    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
         return object()
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:

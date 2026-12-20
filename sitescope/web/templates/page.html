@@ -17,6 +17,9 @@
         {{ rule.rule_id }}
         <span class="font-normal text-slate-700">· {{ category_names[rule.rule_id[0]] }}</span>
       </h3>
+      {% for item in explanations | selectattr("rule_id", "equalto", rule.rule_id) %}
+      <p class="mt-1 text-slate-700">{{ item.explanation }}</p>
+      {% endfor %}
       {% set found = findings | selectattr("rule_id", "equalto", rule.rule_id) | list %}
       {% if found %}{{ finding_list(found, severity_names) }}{% else %}<p class="mt-1">Bu sayfada bulgu yok.</p>{% endif %}
     </li>

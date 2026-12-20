@@ -1,15 +1,19 @@
 import pytest
 
-from sitescope.app.pipeline import run_rules
+from sitescope.adapters.http.fake import FakeHttp
+from sitescope.app.pipeline import audit_site, run_rules
 from sitescope.core.models import (
     Category,
     PageSnapshot,
     RuleResult,
     SiteRef,
     SiteSnapshot,
+    Viewport,
 )
 from sitescope.core.rules import registry
+from sitescope.core.rules.b4 import B4
 from sitescope.core.rules.base import Need, RuleContext, Scope
+from sitescope.ports.browser import BrowserSession
 
 HOME = "https://example.com/"
 ABOUT = "https://example.com/about"
@@ -139,3 +143,71 @@ async def test_each_rule_gets_its_own_profile_parameters() -> None:
     results = await run_rules(SNAPSHOT, ["A"], {"X4": {"ratio": 0.5}, "X1": {}})
 
     assert [r.ratio for r in results] == [0.5, 0.5]
+
+
+class ViewportBrowser:
+    """One page; remembers the viewport every context was opened in."""
+
+    def __init__(self) -> None:
+        self.opened: list[Viewport] = []
+
+    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
+        self.opened.append(viewport)
+        return object()
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        return _page(url)
+
+    async def close_context(self, session: BrowserSession) -> None:
+        return None
+
+    async def render_pdf(self, html: str) -> bytes:
+        raise NotImplementedError
+
+
+async def test_the_chosen_viewport_reaches_the_browser_and_the_mobile_rule() -> None:
+    registry.register(B4)
+    browser = ViewportBrowser()
+
+    audit = await audit_site(
+        HOME,
+        ["B"],
+        browser=browser,
+        http=FakeHttp({}),
+        max_pages=1,
+        max_text_bytes=1000,
+        params={"B4": {"tap_targets": 1}},
+        viewport="desktop",
+    )
+
+    assert browser.opened == ["desktop"]
+    [result] = audit.pages[0].results
+    assert "Masaüstü görünümünde" in result.explanation
+
+
+class ChangedMenuBrowser(ViewportBrowser):
+    """Every page links to a page the site did not have at its first audit."""
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        page = _page(url)
+        return page.model_copy(update={"html": '<nav><a href="/new">Yeni</a></nav>'})
+
+
+async def test_a_previous_page_list_is_audited_again_after_the_menu_changed() -> None:
+    registry.register(PageRule)
+
+    async def audit(previous: list[str] | None) -> list[str]:
+        result = await audit_site(
+            HOME,
+            ["A"],
+            browser=ChangedMenuBrowser(),
+            http=FakeHttp({}),
+            max_pages=5,
+            max_text_bytes=1000,
+            previous=previous,
+        )
+        assert [page.url for page in result.pages] == result.plan.pages
+        return result.plan.pages
+
+    assert await audit(None) == [HOME, "https://example.com/new"]
+    assert await audit([HOME, ABOUT]) == [HOME, ABOUT]

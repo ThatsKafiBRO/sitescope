@@ -9,16 +9,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
 
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.config import Settings
-from sitescope.core.models import PageSnapshot
+from sitescope.core.models import PageSnapshot, Viewport
 from sitescope.main import build_app
 from sitescope.ports.browser import BrowserSession
 from sitescope.ports.http import HttpText
+from sitescope.ports.storage import User
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 BASE = "http://multipage.test"
@@ -53,6 +55,11 @@ class Gated(FakeBrowser):
         self.held: str | None = None
         self.reached = threading.Event()
         self.release = threading.Event()
+        self.viewports: list[Viewport] = []
+
+    async def open_context(self, viewport: Viewport = "mobile") -> BrowserSession:
+        self.viewports.append(viewport)
+        return await super().open_context(viewport)
 
     async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
         if url == self.failing:
@@ -74,16 +81,20 @@ def storage() -> MemoryStorage:
 
 
 @pytest.fixture
-def client(browser: Gated, storage: MemoryStorage) -> Iterator[TestClient]:
+def app(browser: Gated, storage: MemoryStorage) -> FastAPI:
     http = FakeHttp(
         {
             f"{BASE}/robots.txt": _site_file("robots.txt"),
             f"{BASE}/sitemap.xml": _site_file("sitemap.xml"),
         }
     )
-    app = build_app(
+    return build_app(
         Settings(_env_file=None), browser=browser, http=http, storage=storage
     )
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
     # One event loop for the whole test, so the audit goes on between the requests.
     with TestClient(app) as running:
         yield running
@@ -175,7 +186,7 @@ def test_the_finished_audit_is_stored_and_returned(
 
     assert (body["id"], body["status"], body["error"]) == (audit_id, "done", None)
     assert body["result"]["plan"]["pages"] == PAGES
-    assert body["result"]["request"] == REQUEST
+    assert body["result"]["request"] == {**REQUEST, "group_id": None}
     assert body["result"]["scorecard"]["score"] == done["score"]
     assert [c["category"] for c in body["result"]["scorecard"]["categories"]] == [
         "A",
@@ -299,3 +310,51 @@ def test_an_audit_that_is_still_running_cannot_be_deleted(
 
     assert response.status_code == 409
     assert _events(client, audit_id)[-1][0] == "done"
+
+
+def test_a_desktop_audit_opens_the_pages_in_the_desktop_view(
+    client: TestClient, browser: Gated
+) -> None:
+    response = client.post("/api/audits", json={**REQUEST, "viewport": "desktop"})
+    _events(client, response.json()["id"])
+
+    assert browser.viewports == ["desktop"]
+
+
+def test_both_views_start_two_linked_audits_for_a_member(
+    app: FastAPI, browser: Gated
+) -> None:
+    member = User(
+        id="u1", email="ada@example.test", display_name="Ada", email_verified=True
+    )
+
+    @app.middleware("http")
+    async def signed_in(request: Request, call_next: Any) -> Response:
+        request.state.user = member
+        answer: Response = await call_next(request)
+        return answer
+
+    with TestClient(app) as client:
+        response = client.post("/api/audits", json={**REQUEST, "viewport": "both"})
+        body = response.json()
+        ids = [body["id"], *body["linked"]]
+        for audit_id in ids:
+            _events(client, audit_id)  # ends when the audit does
+        audits = [client.get(f"/api/audits/{audit_id}").json() for audit_id in ids]
+
+    assert response.status_code == 202
+    assert len(set(ids)) == 2
+    # The second one is not refused as a new crawl of the same site.
+    assert [audit["status"] for audit in audits] == ["done", "done"]
+    requests = [audit["result"]["request"] for audit in audits]
+    assert [request["viewport"] for request in requests] == ["mobile", "desktop"]
+    assert requests[0]["group_id"] is not None
+    assert requests[0]["group_id"] == requests[1]["group_id"]
+    assert browser.viewports == ["mobile", "desktop"]
+
+
+def test_both_views_are_refused_to_a_visitor(client: TestClient) -> None:
+    response = client.post("/api/audits", json={**REQUEST, "viewport": "both"})
+
+    assert response.status_code == 401
+    assert "giriş" in response.json()["detail"]

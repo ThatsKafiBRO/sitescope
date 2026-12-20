@@ -38,7 +38,8 @@ def _anonymous(request: Request) -> AccessLevel | None:
 class AuditForm:
     """What the home page form needs; wired in the composition root."""
 
-    start: Callable[[AuditChoices], Awaitable[str]]  # returns the new audit's id
+    # Returns the new audit's id; the request tells who asks, for the quota.
+    start: Callable[[AuditChoices, Request], Awaitable[str]]
     max_pages_anonymous: int
     max_pages_member: int
     allow_private_hosts: bool = False
@@ -259,7 +260,7 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
         if errors:
             return show(request, values, errors)
         choices = AuditChoices.model_validate({**values, "pages": pages})
-        audit_id = await form.start(choices)
+        audit_id = await form.start(choices, request)
         return RedirectResponse(f"/a/{audit_id}", status_code=303)
 
 
@@ -296,9 +297,11 @@ def add_pages(
     load_result: ResultLoader,
     form: AuditForm | None = None,
     account: AccountPages | None = None,
+    unfinished: Callable[[str], bool] | None = None,
 ) -> None:
     """Add the pages and their static files; the home page form and the account
-    pages when they are given."""
+    pages when they are given. ``unfinished`` tells whether an audit without a
+    result is in line, running or stopped: its page then shows the live progress."""
     app.mount("/static", StaticFiles(directory=_HERE / "static"), name="static")
     if form is not None:
         _add_form(app, form)
@@ -335,7 +338,14 @@ def add_pages(
 
     @app.get("/a/{audit_id}", response_class=HTMLResponse)
     async def result_page(request: Request, audit_id: str) -> HTMLResponse:
-        result = await loaded(audit_id)
+        result = await load_result(audit_id)
+        if result is None:
+            if unfinished is None or not unfinished(audit_id):
+                raise HTTPException(status_code=404)
+            audits = [{"id": audit_id, "title": "Denetim"}]
+            return _templates.TemplateResponse(
+                request, "progress.html", {"audits": audits}
+            )
         chosen = result.request.categories
         partial = set(chosen) != set(_CATEGORY_NAMES)
         return render(
@@ -366,6 +376,7 @@ def add_pages(
             category=score,
             rules=[r for r in card.rules if r.rule_id[0] == category],
             findings=result.findings,
+            explanations=result.explanations,
         )
 
     @app.get("/a/{audit_id}/pages/{number}", response_class=HTMLResponse)
@@ -385,6 +396,7 @@ def add_pages(
             page=page,
             rules=result.scorecard.rules,
             findings=[f for f in result.findings if f.page_url == url],
+            explanations=[e for e in result.explanations if e.page_url == url],
         )
 
 

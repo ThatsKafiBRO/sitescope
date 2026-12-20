@@ -20,6 +20,14 @@
       {% else %}
       <p class="mt-1">Hata: kural çalıştırılamadı; {{ rule.weight | number }} puanlık ağırlığı en yüksek puandan düşüldü.</p>
       {% endif %}
+      {% set explained = explanations | selectattr("rule_id", "equalto", rule.rule_id) | list %}
+      {% if explained %}
+      <ul class="mt-2 text-slate-700">
+        {% for item in explained %}
+        <li>{% if item.page_url %}<span class="break-all">{{ item.page_url }}</span>: {% endif %}{{ item.explanation }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
       {% set found = findings | selectattr("rule_id", "equalto", rule.rule_id) | list %}
       {% if found %}{{ finding_list(found, severity_names) }}{% endif %}
     </li>

@@ -106,5 +106,8 @@ class AuditCache:
                     kept, self._profile, result.site.start_url
                 ),
                 "findings": [f for r in kept for f in r.findings],
+                "explanations": [
+                    e for e in result.explanations if e.rule_id[0] in wanted
+                ],
             }
         )

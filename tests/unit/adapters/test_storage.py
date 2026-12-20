@@ -181,6 +181,27 @@ async def test_audits_of_lists_the_users_stored_audits_oldest_first(
     assert await storage.audits_of("nobody") == []
 
 
+async def test_an_audit_is_listed_as_unfinished_until_it_is_stored_or_fails(
+    storage: Storage, result: AuditResult
+) -> None:
+    await storage.save_user(User(id="u1", email="a@x.test", display_name="A"))
+    for audit_id in ("finished", "broken", "half", "waiting"):
+        await storage.begin_audit(audit_id, "u1", result.request)
+    await storage.set_audit_status("half", "running")
+    await storage.set_audit_status("broken", "failed")
+    await storage.set_audit_status("never-started", "running")  # changes nothing
+    await storage.save_audit("finished", "u1", result)
+
+    assert sorted(await storage.unfinished_audits()) == ["half", "waiting"]
+    await storage.set_audit_status("half", "interrupted")
+    assert sorted(await storage.unfinished_audits()) == ["half", "waiting"]
+    # Only a finished audit has a result and counts as the user's stored audit.
+    assert await storage.get_audit("half") is None
+    assert await storage.audits_of("u1") == ["finished"]
+    await storage.delete_audit("half")
+    assert await storage.unfinished_audits() == ["waiting"]
+
+
 async def test_sites_since_counts_distinct_sites_in_the_window(
     storage: Storage,
 ) -> None:
@@ -214,6 +235,28 @@ async def test_recording_an_older_visit_does_not_move_a_site_back(
     assert await storage.sites_since("u1", NOW - timedelta(days=1)) == {"a.test"}
 
 
+async def test_the_page_list_of_a_site_is_kept_and_read_back(
+    storage: Storage,
+) -> None:
+    pages = ["https://a.test/", "https://a.test/about"]
+    await storage.save_user(USER)
+    await storage.record_site("u1", "a.test", NOW)
+    assert await storage.site_pages("u1", "a.test") is None
+
+    await storage.save_site_pages("u1", "a.test", pages, NOW - timedelta(days=8))
+    await storage.save_site_pages("u1", "new.test", ["https://new.test/"], NOW)
+    await storage.record_site("u1", "a.test", NOW)
+
+    assert await storage.site_pages("u1", "a.test") == pages
+    assert await storage.site_pages("u1", "other.test") is None
+    assert await storage.site_pages("nobody", "a.test") is None
+    # Keeping the list of a known site does not move its audit time.
+    assert await storage.sites_since("u1", NOW - timedelta(days=1)) == {
+        "a.test",
+        "new.test",
+    }
+
+
 async def test_audit_scores_are_columns_and_pages_carry_their_findings(
     sql_storage: SqlStorage, result: AuditResult
 ) -> None:
@@ -243,6 +286,22 @@ async def test_audit_scores_are_columns_and_pages_carry_their_findings(
             f.model_dump(mode="json") for f in result.findings if f.page_url == page.url
         ]
     assert any(page.findings for page in pages)
+
+
+async def test_a_linked_audit_keeps_its_group_id_in_a_column(
+    sql_storage: SqlStorage, result: AuditResult
+) -> None:
+    linked = result.request.model_copy(update={"group_id": "g1"})
+    await sql_storage.save_audit("a1", None, result)
+    await sql_storage.save_audit(
+        "a2", None, result.model_copy(update={"request": linked})
+    )
+
+    query = select(audits.c.id, audits.c.group_id).order_by(audits.c.id)
+    async with sql_storage.engine.connect() as conn:
+        stored = [tuple(row) for row in await conn.execute(query)]
+
+    assert stored == [("a1", None), ("a2", "g1")]
 
 
 async def test_deleting_an_audit_removes_its_pages(

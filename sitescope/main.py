@@ -1,36 +1,43 @@
 """Composition root: the only module that chooses and wires adapters."""
 
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import version
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
+from sitescope.adapters.http.probes import CertificateCheck, check_links, run_probes
 from sitescope.adapters.storage import SqlStorage
-from sitescope.app.jobs import JobManager
+from sitescope.app.cache import AuditCache, CacheKey
+from sitescope.app.jobs import Job, JobManager
 from sitescope.app.pipeline import (
     AuditFailed,
     PageOutcome,
     audit_site,
     audit_time_limit,
+    linked_audits,
     run_rules,
 )
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
-from sitescope.app.rate_limit import SiteRateLimit
+from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
 from sitescope.config import Settings
 from sitescope.core.models import (
     AuditRequest,
     AuditResult,
+    Category,
     CrawlPlan,
     PageSnapshot,
     Probes,
+    RuleExplanation,
     RuleResult,
     SiteRef,
     SiteSnapshot,
@@ -42,11 +49,15 @@ from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
 from sitescope.ports.storage import Storage, User
 from sitescope.web.api import AuditStatus, add_api
+from sitescope.web.auth import current_user
 from sitescope.web.events import AuditEvents, add_events
+from sitescope.web.pages import AuditChoices, AuditForm, add_pages
 
 # The architecture document names a page size limit without a value.
 # TODO: move to the settings once the limit is decided.
 _MAX_HTML_BYTES = 5_000_000
+
+logger = logging.getLogger(__name__)
 
 _UNEXPECTED_FAILURE = "Denetim beklenmeyen bir hatayla durdu."
 
@@ -90,6 +101,7 @@ class Engine:
             plan=CrawlPlan(pages=[page.url]),
             scorecard=build_scorecard(results, self.profile),
             findings=[finding for result in results for finding in result.findings],
+            explanations=_explanations(results),
             versions=_versions(),
         )
 
@@ -111,6 +123,21 @@ def _versions() -> dict[str, str]:
     return {"engine": version("sitescope"), "profile": "default"}
 
 
+def _explanations(results: list[RuleResult]) -> list[RuleExplanation]:
+    return [
+        RuleExplanation(
+            rule_id=result.rule_id,
+            page_url=result.page_url,
+            explanation=result.explanation,
+        )
+        for result in results
+    ]
+
+
+async def _no_handshake(url: str) -> bool | None:
+    return None  # the certificate stays "not measured"
+
+
 @dataclass
 class AuditLine:
     """Audits started from the web: one at a time, progress published as events."""
@@ -124,13 +151,43 @@ class AuditLine:
     site_limit: SiteRateLimit
     time_limit_seconds: float | None = None
     clock: Callable[[], float] = time.monotonic
+    certificate_valid: CertificateCheck = _no_handshake
     jobs: JobManager = field(default_factory=JobManager)
+    # Groups whose first audit noted the crawl; the second one is the same crawl.
+    _crawling: set[str] = field(default_factory=set)
+    _cache: AuditCache = field(init=False)
+    # The page list of the last audit of a start address and page count: the cache
+    # key holds the list, and it is known only after discovery.
+    # shortcut: kept in this process like the cache. A member's site has its kept
+    # list in storage instead; a visitor has no account to keep one under.
+    _plans: dict[tuple[str, int], tuple[str, ...]] = field(default_factory=dict)
 
-    async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
+    def __post_init__(self) -> None:
+        self._cache = AuditCache(self.profile)
+
+    async def start(
+        self,
+        request: AuditRequest,
+        user_id: str | None = None,
+        max_pages: int | None = None,
+    ) -> str:
+        """``max_pages`` is the page count that was asked for; the line's own limit
+        still holds."""
         audit_id = str(uuid.uuid4())
         self.events.publish(audit_id, "step", {"step": "queued"})
-        await self.jobs.submit(audit_id, partial(self._run, audit_id, request, user_id))
+        pages = min(max_pages or self.max_pages, self.max_pages)
+        # Before the job: its status changes are noted on this row.
+        await self.storage.begin_audit(audit_id, user_id, request)
+        await self.jobs.submit(
+            audit_id, partial(self._run, audit_id, request, user_id, pages)
+        )
         return audit_id
+
+    async def start_both(
+        self, url: str, categories: list[Category], user_id: str | None = None
+    ) -> list[str]:
+        group = linked_audits(url, categories, "both")
+        return [await self.start(request, user_id) for request in group.requests]
 
     def status(self, audit_id: str) -> AuditStatus | None:
         job = self.jobs.get(audit_id)
@@ -141,13 +198,24 @@ class AuditLine:
         )
 
     async def _run(
-        self, audit_id: str, request: AuditRequest, user_id: str | None
+        self, audit_id: str, request: AuditRequest, user_id: str | None, max_pages: int
     ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
-            result = await self._audit(request, publish)
+            # The page list of a member's site is fixed at its first audit.
+            asked = normalize(request.url)
+            kept = (
+                await self.storage.site_pages(user_id, asked.host) if user_id else None
+            )
+            # A list kept for another start address of the site is not this audit's.
+            previous = kept if kept and kept[0] == asked.start_url else None
+            result = await self._audit(request, publish, max_pages, previous)
             publish("step", {"step": "save"})
             await self.storage.save_audit(audit_id, user_id, result)
+            if user_id and kept is None:
+                await self.storage.save_site_pages(
+                    user_id, asked.host, result.plan.pages, datetime.now(UTC)
+                )
         except AuditFailed as error:
             publish("error", {"message": str(error)})
             raise
@@ -159,10 +227,40 @@ class AuditLine:
         publish("done", {"score": card.score, "max_score": card.max_score})
 
     async def _audit(
-        self, request: AuditRequest, publish: Callable[..., None]
+        self,
+        request: AuditRequest,
+        publish: Callable[..., None],
+        max_pages: int,
+        previous: list[str] | None = None,
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
-        await self.site_limit.start(normalize(request.url).host)
+        # The two linked audits of both views are one crawl; the line runs them in
+        # order, and when the first was refused the second asks and is refused too.
+        # A fresh result for the same choices is given back without a crawl.
+        asked = normalize(request.url)
+        versions = _versions()
+        key = CacheKey(
+            host=asked.host,
+            pages=tuple(previous[:max_pages])
+            if previous
+            else self._plans.get((asked.start_url, max_pages), ()),
+            categories=frozenset(request.categories),
+            viewport=request.viewport,
+            profile=versions["profile"],
+            engine=versions["engine"],
+        )
+        group = request.group_id
+        if group in self._crawling:
+            self._crawling.discard(group)
+            cached = self._cache.get(key)
+        else:
+            cached = await cached_or_crawl(
+                key, cache=self._cache, limit=self.site_limit
+            )
+            if group is not None and cached is None:
+                self._crawling.add(group)
+        if cached is not None:
+            return cached.model_copy(update={"request": request})
         publish("step", {"step": "collect"})
         number = 0
 
@@ -186,12 +284,21 @@ class AuditLine:
             request.categories,
             browser=self.browser,
             http=self.http,
-            max_pages=self.max_pages,
+            max_pages=max_pages,
             max_text_bytes=_MAX_HTML_BYTES,
             params=self.profile.params,
             on_page=on_page,
+            viewport=request.viewport,
+            check_links=partial(check_links, self.http),
+            probe=partial(
+                run_probes,
+                self.http,
+                certificate_valid=self.certificate_valid,
+                max_bytes=_MAX_HTML_BYTES,
+            ),
             time_limit_seconds=self.time_limit_seconds,
             clock=self.clock,
+            previous=previous,
         )
         for rule in audit.site_results:
             publish(
@@ -207,14 +314,18 @@ class AuditLine:
         results: list[RuleResult] = [
             result for page in audit.pages for result in page.results
         ] + audit.site_results
-        return AuditResult(
+        result = AuditResult(
             request=request,
             site=site,
             plan=audit.plan,
             scorecard=build_scorecard(results, self.profile, site.start_url),
             findings=[finding for result in results for finding in result.findings],
-            versions=_versions(),
+            explanations=_explanations(results),
+            versions=versions,
         )
+        self._plans[asked.start_url, max_pages] = tuple(audit.plan.pages)
+        self._cache.put(result, results)
+        return result
 
 
 def build_engine(settings: Settings | None = None) -> Engine:
@@ -236,6 +347,7 @@ def build_app(
     http: Http | None = None,
     storage: Storage | None = None,
     site_limit: SiteRateLimit | None = None,
+    certificate_valid: CertificateCheck | None = None,
 ) -> FastAPI:
     """Build the web application; tests pass their fakes in place of the adapters."""
     settings = settings or Settings()
@@ -250,19 +362,33 @@ def build_app(
     if storage is None:
         storage = database = SqlStorage(settings.database_url)
         closing.append(database.close)
-    http = http or HttpxClient(
-        settings.page_timeout_seconds,
-        allow_private_hosts=settings.allow_private_hosts,
-    )
+    if http is None:
+        http = client = HttpxClient(
+            settings.page_timeout_seconds,
+            allow_private_hosts=settings.allow_private_hosts,
+        )
+        # The handshake is the adapter's own; a fake given by a test has none.
+        certificate_valid = certificate_valid or client.certificate_valid
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # What the storage still holds as unfinished was cut short by a restart.
+        try:
+            cut_short = await storage.unfinished_audits()
+        except Exception as error:  # noqa: BLE001 - the application starts without them
+            logger.error("unfinished audits were not read: %s", type(error).__name__)
+            cut_short = []
+        await line.jobs.restore(Job(id=a, status="running") for a in cut_short)
         yield
         for close in closing:
             await close()
 
+    async def note_status(job: Job) -> None:
+        await storage.set_audit_status(job.id, job.status)
+
     events = AuditEvents()
     line = AuditLine(
+        jobs=JobManager(on_change=note_status),
         browser=browser,
         http=http,
         storage=storage,
@@ -271,6 +397,7 @@ def build_app(
         # Until accounts exist every request is an anonymous one.
         max_pages=settings.max_pages_anonymous,
         site_limit=site_limit or SiteRateLimit(storage),
+        certificate_valid=certificate_valid or _no_handshake,
         time_limit_seconds=audit_time_limit(
             settings.max_pages_anonymous,
             page_timeout=settings.page_timeout_seconds,
@@ -298,4 +425,44 @@ def build_app(
     app.state.events = events
     add_api(app, line, storage, events, admit)
     add_events(app, events)
+
+    async def start_from_form(choices: AuditChoices, request: Request) -> str:
+        if choices.viewport == "both":
+            # The line runs one view for each audit; the form offers both to members only.
+            raise HTTPException(
+                status_code=422, detail="İki görünüm birden henüz başlatılamıyor."
+            )
+        user = current_user(request)
+        address = request.client.host if request.client else "unknown"
+        await admit(user, normalize(choices.url).host, address)
+        # The model choice waits for the AI steps; none of them runs in the line yet.
+        # shortcut: the endpoints do not learn who started an audit here, so a visitor
+        # cannot delete it with its id; share their start once sign-in is wired.
+        return await line.start(
+            AuditRequest(
+                url=choices.url,
+                categories=choices.categories,
+                viewport=choices.viewport,
+            ),
+            user.id if user else None,
+            choices.pages,
+        )
+
+    def unfinished(audit_id: str) -> bool:
+        status = line.status(audit_id)
+        # Done without a stored result: the audit was deleted afterwards.
+        return status is not None and status.status != "done"
+
+    # The account pages wait for the sign-in endpoints, which are not wired yet.
+    add_pages(
+        app,
+        storage.get_audit,
+        form=AuditForm(
+            start=start_from_form,
+            max_pages_anonymous=settings.max_pages_anonymous,
+            max_pages_member=settings.max_pages_member,
+            allow_private_hosts=settings.allow_private_hosts,
+        ),
+        unfinished=unfinished,
+    )
     return app

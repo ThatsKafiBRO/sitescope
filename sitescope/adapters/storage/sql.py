@@ -16,7 +16,8 @@ from sitescope.adapters.storage.tables import (
     user_sites,
     users,
 )
-from sitescope.core.models import AuditResult
+from sitescope.core.models import AuditRequest, AuditResult
+from sitescope.core.urlguard import normalize
 from sitescope.ports.storage import Session, User
 
 POOL_SIZE = 5  # no overflow on top, so this is the most connections ever open
@@ -80,6 +81,7 @@ class SqlStorage:
         by_category = {c.category.lower(): c.score for c in card.categories}
         values: dict[str, Any] = {
             "user_id": user_id,
+            "group_id": result.request.group_id,
             "host": result.site.host,
             "status": "done",
             "categories": result.request.categories,
@@ -125,10 +127,36 @@ class SqlStorage:
             )
             await conn.execute(delete(audits).where(audits.c.id == audit_id))
 
+    async def begin_audit(
+        self, audit_id: str, user_id: str | None, request: AuditRequest
+    ) -> None:
+        values = {
+            "id": audit_id,
+            "user_id": user_id,
+            "group_id": request.group_id,
+            "host": normalize(request.url).host,
+            "status": "queued",
+            "categories": request.categories,
+            "viewport": request.viewport,
+        }
+        async with self.engine.begin() as conn:
+            await conn.execute(insert(audits).values(**values))
+
+    async def set_audit_status(self, audit_id: str, status: str) -> None:
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                update(audits).where(audits.c.id == audit_id).values(status=status)
+            )
+
+    async def unfinished_audits(self) -> list[str]:
+        query = select(audits.c.id).where(audits.c.status.not_in(("done", "failed")))
+        async with self.engine.connect() as conn:
+            return list((await conn.execute(query)).scalars())
+
     async def audits_of(self, user_id: str) -> list[str]:
         query = (
             select(audits.c.id)
-            .where(audits.c.user_id == user_id)
+            .where(audits.c.user_id == user_id, audits.c.status == "done")
             .order_by(audits.c.finished_at)
         )
         async with self.engine.connect() as conn:
@@ -143,6 +171,29 @@ class SqlStorage:
             ).scalar_one_or_none()
             if known is None or at > known:
                 await _upsert(conn, user_sites, key, {"last_audited_at": at})
+
+    async def save_site_pages(
+        self, user_id: str, host: str, pages: list[str], at: datetime
+    ) -> None:
+        where = [user_sites.c.user_id == user_id, user_sites.c.host == host]
+        async with self.engine.begin() as conn:
+            kept = await conn.execute(
+                update(user_sites).where(*where).values(pages=pages)
+            )
+            if kept.rowcount == 0:
+                await conn.execute(
+                    insert(user_sites).values(
+                        user_id=user_id, host=host, pages=pages, last_audited_at=at
+                    )
+                )
+
+    async def site_pages(self, user_id: str, host: str) -> list[str] | None:
+        query = select(user_sites.c.pages).where(
+            user_sites.c.user_id == user_id, user_sites.c.host == host
+        )
+        async with self.engine.connect() as conn:
+            pages: list[str] | None = (await conn.execute(query)).scalar_one_or_none()
+        return pages
 
     async def sites_since(self, user_id: str, since: datetime) -> set[str]:
         query = select(user_sites.c.host).where(

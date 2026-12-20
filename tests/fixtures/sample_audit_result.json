@@ -63,6 +63,53 @@
       "resource_url": "https://cdn.example.net/widget.js"
     }
   ],
+  "explanations": [
+    {
+      "rule_id": "A1",
+      "page_url": "https://www.example.com/",
+      "explanation": "4 öğeden 1 tanesinde alternatif metin yok; doğru olanların oranı %75 (%50 ve altı sıfır, %100 tam puan; oran 0.50)."
+    },
+    {
+      "rule_id": "A3",
+      "page_url": "https://www.example.com/",
+      "explanation": "Sayfada form alanı yok."
+    },
+    {
+      "rule_id": "B1",
+      "page_url": "https://www.example.com/",
+      "explanation": "2 maddeden 2'si sağlandı (oran 1.00): başlık 34 karakter (10–60 olmalı), açıklama 112 karakter (50–160 olmalı)."
+    },
+    {
+      "rule_id": "D2",
+      "page_url": "https://www.example.com/",
+      "explanation": "4 başlıktan 1'i var (oran 0.25)."
+    },
+    {
+      "rule_id": "A1",
+      "page_url": "https://www.example.com/iletisim",
+      "explanation": "8 öğeden 2 tanesinde alternatif metin yok; doğru olanların oranı %75 (%50 ve altı sıfır, %100 tam puan; oran 0.50)."
+    },
+    {
+      "rule_id": "A3",
+      "page_url": "https://www.example.com/iletisim",
+      "explanation": "Sayfada form alanı yok."
+    },
+    {
+      "rule_id": "B1",
+      "page_url": "https://www.example.com/iletisim",
+      "explanation": "2 maddeden 2'si sağlandı (oran 1.00): başlık 27 karakter (10–60 olmalı), açıklama 96 karakter (50–160 olmalı)."
+    },
+    {
+      "rule_id": "D2",
+      "page_url": "https://www.example.com/iletisim",
+      "explanation": "4 başlıktan 4'ü var (oran 1.00)."
+    },
+    {
+      "rule_id": "B1",
+      "page_url": null,
+      "explanation": "2 sayfanın başlıkları benzersiz (oran 1.00)."
+    }
+  ],
   "ai_outputs": {},
   "versions": {
     "engine": "0.1.0",

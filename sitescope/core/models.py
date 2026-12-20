@@ -137,6 +137,14 @@ class RuleResult(Model):
         return self
 
 
+class RuleExplanation(Model):
+    """How one rule result was worked out, in the rule's own words."""
+
+    rule_id: str
+    page_url: str | None  # None for site-scoped rules
+    explanation: str
+
+
 class RuleScore(Model):
     rule_id: str
     status: RuleStatus
@@ -169,6 +177,7 @@ class AuditRequest(Model):
     url: str
     categories: list[Category]
     viewport: Viewport
+    group_id: str | None = None  # shared by the two linked audits of both views
 
 
 class AuditResult(Model):
@@ -177,5 +186,7 @@ class AuditResult(Model):
     plan: CrawlPlan
     scorecard: ScoreCard
     findings: list[Finding]
+    # Empty in results stored before the field existed.
+    explanations: list[RuleExplanation] = []
     ai_outputs: dict[str, JsonValue] = {}  # keyed by AI task name
     versions: dict[str, str]  # engine, profile, prompt versions
