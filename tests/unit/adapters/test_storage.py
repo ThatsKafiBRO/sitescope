@@ -13,9 +13,15 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
+from sqlalchemy.dialects import sqlite
 
 from sitescope.adapters.storage import MemoryStorage, SqlStorage
-from sitescope.adapters.storage.tables import audit_pages, audits, metadata
+from sitescope.adapters.storage.tables import (
+    UtcDateTime,
+    audit_pages,
+    audits,
+    metadata,
+)
 from sitescope.app.tasks.usage import AuditUsage, with_usage
 from sitescope.core.models import AuditResult
 from sitescope.ports.storage import Session, Storage, User
@@ -369,3 +375,11 @@ def test_connection_pool_holds_at_most_five(tmp_path: Path) -> None:
     pool = SqlStorage(f"sqlite+aiosqlite:///{tmp_path / 'pool.db'}").engine.pool
 
     assert pool.size() + pool._max_overflow <= 5  # type: ignore[attr-defined]
+
+
+def test_a_time_without_a_zone_is_refused_instead_of_being_guessed() -> None:
+    column, dialect = UtcDateTime(), sqlite.dialect()
+
+    with pytest.raises(ValueError, match="timezone"):
+        column.process_bind_param(datetime(2026, 12, 1, 12, 0), dialect)
+    assert column.process_bind_param(None, dialect) is None
