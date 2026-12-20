@@ -29,6 +29,7 @@ from sitescope.adapters.browser.consent import (
     DISMISS_CONSENT,
     NOT_DISMISSED,
 )
+from sitescope.adapters.browser.retry import NetworkError, retried
 from sitescope.adapters.http.client import Resolver, resolve_host
 from sitescope.core.models import (
     AxeViolation,
@@ -249,16 +250,21 @@ class PlaywrightBrowser:
         ValueError when the address guard refuses the address, ConnectionError when no
         document came, PermissionError when the site answers with a bot protection page
         (its message is the explanation to show). A page still loading at the time limit is collected as it is and
-        its address is added to ``session.partial_urls``.
+        its address is added to ``session.partial_urls``. A visit that breaks on the
+        network is made once more; one that runs out of time is not.
         """
         assert isinstance(session, PlaywrightSession)
         target = await self._checked(url)
-        session.blocked.clear()
-        page = await session.context.new_page()
-        try:
-            return await self._collect(session, page, url, target)
-        finally:
-            await page.close()
+
+        async def visit() -> PageSnapshot:
+            session.blocked.clear()
+            page = await session.context.new_page()
+            try:
+                return await self._collect(session, page, url, target)
+            finally:
+                await page.close()
+
+        return await retried(visit)
 
     async def close_context(self, session: BrowserSession) -> None:
         assert isinstance(session, PlaywrightSession)
@@ -405,6 +411,8 @@ class PlaywrightBrowser:
         except (TimeoutError, PlaywrightError) as error:
             if response is None and _BLOCKED in str(error):
                 raise ValueError(f"address refused on the way to {url}") from error
+            if response is None and isinstance(error, PlaywrightError):
+                raise NetworkError(f"no document came from {url}") from error
             if response is None:
                 raise ConnectionError(f"no document came from {url}") from error
             session.partial_urls.append(url)
