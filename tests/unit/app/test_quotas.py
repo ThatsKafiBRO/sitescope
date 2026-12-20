@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -117,8 +117,8 @@ async def test_nobody_can_register_the_address_the_visitor_counts_are_kept_under
     app = FastAPI()
     add_auth(app, storage)
     try:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="https://testserver"
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="https://testserver"
         ) as client:
             response = await client.post(
                 "/auth/register",
