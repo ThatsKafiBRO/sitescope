@@ -1,13 +1,20 @@
 """Quota limits of the three account levels, on a fake clock."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
 
-from sitescope.adapters.storage import MemoryStorage
+from sitescope.adapters.storage import MemoryStorage, SqlStorage
 from sitescope.app.pipeline import AuditFailed
-from sitescope.app.quotas import QuotaExceeded, Quotas, SitesLeft
+from sitescope.app.quotas import _VISITORS, QuotaExceeded, Quotas, SitesLeft
 from sitescope.ports.storage import User
+from sitescope.web.auth import add_auth
 
 START = datetime(2026, 1, 5, 12, 0, tzinfo=UTC)
 IP = "203.0.113.7"
@@ -95,6 +102,33 @@ async def test_the_visitor_address_is_not_stored_in_the_clear(
     await quotas.start(None, "example.com", ip=IP)
 
     assert not any(IP in host for _, host in storage._sites)
+
+
+async def test_nobody_can_register_the_address_the_visitor_counts_are_kept_under(
+    tmp_path: Path, clock: Clock
+) -> None:
+    # SQL storage: it is the one that refuses a second account with the same address.
+    url = f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+    config = Config(Path(__file__).parents[3] / "alembic.ini")
+    config.attributes["url"] = url
+    # Alembic runs its own event loop, so it needs a thread without one.
+    await asyncio.to_thread(command.upgrade, config, "head")
+    storage = SqlStorage(url)
+    app = FastAPI()
+    add_auth(app, storage)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://testserver"
+        ) as client:
+            response = await client.post(
+                "/auth/register",
+                json={"email": _VISITORS.email, "password": "long enough password"},
+            )
+        assert response.status_code == 422
+
+        await Quotas(storage, clock=clock).start(None, "example.com", ip=IP)
+    finally:
+        await storage.close()
 
 
 # Standard members
