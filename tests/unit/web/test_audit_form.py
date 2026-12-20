@@ -209,3 +209,47 @@ def test_pages_without_a_form_have_no_home_page() -> None:
     add_pages(app, nothing)
 
     assert TestClient(app).get("/").status_code == 404
+
+
+def test_category_that_does_not_exist_is_refused_and_starts_nothing() -> None:
+    started = _Started()
+
+    response = _post(_client(started=started), categories=["A", "Z"])
+
+    assert response.status_code == 422
+    assert "Geçersiz kategori seçimi." in response.text
+    assert started.choices == []
+
+
+def test_view_that_does_not_exist_is_refused_and_starts_nothing() -> None:
+    started = _Started()
+
+    response = _post(_client("privileged", started), viewport="tablet")
+
+    assert response.status_code == 422
+    assert "Geçersiz görünüm seçimi." in response.text
+    assert started.choices == []
+
+
+def test_form_without_an_account_lookup_treats_everyone_as_anonymous() -> None:
+    async def nothing(audit_id: str) -> AuditResult | None:
+        return None
+
+    started = _Started()
+    app = FastAPI()
+    form = AuditForm(start=started, max_pages_anonymous=5, max_pages_member=15)
+    add_pages(app, nothing, form)
+    client = TestClient(app, follow_redirects=False)
+
+    assert _post(client, pages="6").status_code == 422
+    assert _post(client, viewport="both").status_code == 422
+    assert started.choices == []
+    _post(client)
+    assert [choice.pages for choice in started.choices] == [5]
+
+
+def test_detail_pages_of_an_unknown_audit_are_not_found() -> None:
+    client = _client()
+
+    assert client.get("/a/yok/categories/A").status_code == 404
+    assert client.get("/a/yok/pages/1").status_code == 404
