@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -135,7 +135,25 @@ def _number(value: float) -> str:
     return f"{round(value, 1):g}".replace(".", ",")
 
 
-_templates = Jinja2Templates(directory=_HERE / "templates")
+# The pages load nothing from another site and carry no inline script or style.
+_SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+
+
+class _Templates(Jinja2Templates):
+    def TemplateResponse(self, *args: Any, **kwargs: Any) -> Any:
+        response = super().TemplateResponse(*args, **kwargs)
+        response.headers.update(_SECURITY_HEADERS)
+        return response
+
+
+_templates = _Templates(directory=_HERE / "templates")
 _templates.env.filters["number"] = _number
 
 
