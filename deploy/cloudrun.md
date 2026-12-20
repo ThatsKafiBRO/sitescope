@@ -53,7 +53,14 @@ Gizli olmayan iki ayar verilir: `SITESCOPE_LLM` (varsayılan `auto`) ve `SITESCO
 olmadan bütün istekler Cloud Run'ın kendi adresinden gelmiş görünür ve kayıt ile denetim sınırları herkese birden
 uygulanır; ayar açıkken uygulama ziyaretçi adresini `X-Forwarded-For` başlığının son değerinden okur (öncekileri
 istemci kendisi yazabilir, okunmaz). TODO (Y84: yayında, Cloud Run'ın ziyaretçi adresini son değer olarak eklediği
-ve iki ayrı ağdan gelen ziyaretçinin ayrı sayıldığı denenecek). Öteki ayarlar `.env.example`'daki başlangıç
+ve iki ayrı ağdan gelen ziyaretçinin ayrı sayıldığı denenecek).
+
+Aynı ayar şemayı da düzeltir. Cloud Run TLS'i kendisi sonlandırır ve konteynere düz `http` ile gelir; uygulama
+şemayı bağlantıdan okursa stil ve betik bağlantılarını `http://` ile yazar, tarayıcı da `https` sayfada bunları
+karışık içerik sayıp yüklemez (sayfa stilsiz görünür). Ayar açıkken şema `X-Forwarded-Proto` başlığının son
+değerinden okunur; `http` ya da `https` dışındaki değer yok sayılır. Ayar kapalıyken iki başlık da okunmaz.
+
+Öteki ayarlar `.env.example`'daki başlangıç
 değerleriyle çalışır; `SITESCOPE_ALLOW_PRIVATE_HOSTS` yayında hiç verilmez.
 
 ## Veritabanı bağlantısı
@@ -90,13 +97,18 @@ Değişkenler betiğin başındadır; bölge (`REGION`, varsayılan `europe-west
 değiştirilebilir. Betik sırasıyla şunları yapar:
 
 1. Gerekli servisleri açar (Cloud Run, Cloud SQL Admin, Secret Manager, Cloud Build, Artifact Registry).
-2. Servis hesabını açar ve `roles/cloudsql.client` rolünü verir.
-3. Cloud SQL örneğini, veritabanını ve kullanıcısını oluşturur.
-4. Gizli değerleri Secret Manager'a yazar ve servis hesabına okuma yetkisi verir.
-5. İmajı depodaki `Dockerfile` ile Cloud Build'de derler ve Cloud Run'a yayınlar.
-6. Servis adresini yazar ve `/health`'i çağırır.
+2. Varsayılan Compute Engine servis hesabına (`<proje numarası>-compute@developer.gserviceaccount.com`)
+   `roles/run.builder` rolünü verir. Kaynak koddan yayın (`gcloud run deploy --source`) derlemeyi bu hesapla
+   yapar; rol yoksa derleme 403 ile reddedilir.
+3. Servis hesabını açar ve `roles/cloudsql.client` rolünü verir. Yeni açılan hesap IAM'de birkaç saniye sonra
+   görünür; o arada yetki verme "Service account … does not exist" hatasıyla döner. Betik bu yüzden yetki
+   vermeyi 10 saniye arayla en çok 6 kez dener.
+4. Cloud SQL örneğini, veritabanını ve kullanıcısını oluşturur.
+5. Gizli değerleri Secret Manager'a yazar ve servis hesabına okuma yetkisi verir.
+6. İmajı depodaki `Dockerfile` ile Cloud Build'de derler ve Cloud Run'a yayınlar.
+7. Servis adresini yazar ve `/health`'i çağırır.
 
-İlk dört adım bir kez çalışır; betik baştan yeniden çalıştırılmaz (var olan kaynakta durur).
+İlk beş adım bir kez çalışır; betik baştan yeniden çalıştırılmaz (var olan kaynakta durur).
 Yeni sürüm yayınlamak için yalnızca son adımlar çalıştırılır:
 
 ```bash

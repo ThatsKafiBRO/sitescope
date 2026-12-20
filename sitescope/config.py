@@ -66,8 +66,9 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
 
     # True only behind a proxy that appends the visitor's address to
-    # X-Forwarded-For (Cloud Run); the limits then count that address. Anywhere
-    # else a client could write the header itself, so it stays unread.
+    # X-Forwarded-For (Cloud Run); the limits then count that address, and links
+    # are written with the scheme in X-Forwarded-Proto. Anywhere else a client
+    # could write the headers itself, so they stay unread.
     behind_proxy: bool = False
 
     # Tests only: lets the address guard reach local fixture sites.

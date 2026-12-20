@@ -47,13 +47,31 @@ put_secret() { # name, value: a new secret the service account alone may read
     --member="serviceAccount:${SA_EMAIL}" --role=roles/secretmanager.secretAccessor
 }
 
+retry() { # command...: IAM needs a moment before it knows a new account
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    "$@" && return 0
+    echo "Not ready yet (attempt ${attempt} of 6); trying again in 10 seconds." >&2
+    sleep 10
+  done
+  return 1
+}
+
 if [ "${1:-all}" = all ]; then
   gcloud services enable run.googleapis.com sqladmin.googleapis.com \
     secretmanager.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
 
-  # The only project-wide role of the account the application runs as.
+  # "gcloud run deploy --source" builds as the default Compute Engine account; without
+  # this role the build is refused with 403.
+  project_number="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+  retry gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:${project_number}-compute@developer.gserviceaccount.com" \
+    --role=roles/run.builder --condition=None
+
+  # The only project-wide role of the account the application runs as. A binding made
+  # right after the account fails with "does not exist" until IAM has caught up.
   gcloud iam service-accounts create "$SERVICE_ACCOUNT" --display-name="SiteScope Cloud Run"
-  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  retry gcloud projects add-iam-policy-binding "$PROJECT_ID" \
     --member="serviceAccount:${SA_EMAIL}" --role=roles/cloudsql.client --condition=None
 
   # Shared-core tiers exist only in the Enterprise edition.
