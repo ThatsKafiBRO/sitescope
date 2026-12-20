@@ -57,6 +57,15 @@ def test_an_unreadable_last_event_id_starts_from_the_beginning() -> None:
     assert response.text.startswith("id: 1\n")
 
 
+def test_an_overlong_last_event_id_starts_from_the_beginning() -> None:
+    response = _client(_finished()).get(
+        "/api/audits/abc/events", headers={"Last-Event-ID": "9" * 5000}
+    )
+
+    assert response.status_code == 200
+    assert response.text.startswith("id: 1\n")
+
+
 def test_the_stream_also_ends_after_an_error_event() -> None:
     events = AuditEvents()
     events.publish("abc", "error", {"message": "Başlangıç sayfası açılamadı."})
