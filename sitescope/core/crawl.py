@@ -109,7 +109,7 @@ def build_plan(
     robots_txt: str | None,
     pages_html: Mapping[str, str],
     sitemap_urls: list[str],
-    max_pages: int,
+    max_pages: int | None,
     previous: list[str] | None = None,
     rediscover: bool = False,
 ) -> tuple[CrawlPlan, str | None]:
@@ -118,8 +118,9 @@ def build_plan(
     ``pages_html`` holds the HTML of the pages fetched so far, keyed by address; links are
     followed from the start page to MAX_DEPTH through the pages present in it. A ``previous``
     list is reused as is (the page list of a site stays fixed) unless ``rediscover`` is set.
-    Pages robots.txt forbids are dropped and the list is cut at ``max_pages``. The second
-    value explains an empty plan.
+    Pages robots.txt forbids are dropped and the list is cut at ``max_pages``, the page
+    limit of the account; None is an account without one. The second value explains an
+    empty plan.
     """
     site = normalize(start_url)
     if previous and not rediscover:
@@ -152,3 +153,16 @@ def build_plan(
     ]
     plan = CrawlPlan(pages=allowed[:max_pages], robots_txt=robots_txt)
     return plan, None if allowed else _ROBOTS_NOTE
+
+
+def plan_time_limit(
+    plan: CrawlPlan, *, page_timeout: float, cap: float | None
+) -> float:
+    """Seconds one audit of the plan may take: the page limit for every planned page.
+
+    The page limit of the account bounds the plan, so it bounds the time as well; ``cap``
+    is the account's upper limit and None for an account without one. "Both viewports"
+    is two audits, each with this limit.
+    """
+    limit = len(plan.pages) * page_timeout
+    return limit if cap is None else min(limit, cap)
