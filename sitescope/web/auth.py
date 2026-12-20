@@ -566,7 +566,9 @@ def add_auth(
         """The account this provider user signs in to; opened or joined if new."""
         known = identities.user_of(name, profile.subject)
         user = await storage.get_user(known) if known else None
-        if user is not None:
+        # A deleted account leaves an emptied row under this address; the link to
+        # it is dead, and the person comes back through the proven address below.
+        if user is not None and not user.email.endswith("@sitescope.invalid"):
             return user
         email = profile.email.strip().lower()
         # Anyone can type any address at a provider; only a proven one opens or

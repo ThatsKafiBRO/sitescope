@@ -175,3 +175,26 @@ def test_sign_in_the_attacker_started_cannot_be_finished_in_the_victims_browser(
     assert response.status_code == 400
     assert SESSION_COOKIE not in response.cookies
     assert victim.delete("/api/account").status_code == 401  # signed in as nobody
+
+
+# --- The honest case after a deletion: the provider link must not lead back to the emptied row ---
+
+
+def test_provider_user_who_deleted_the_account_comes_back_to_a_new_verified_one(
+    app: FastAPI, storage: MemoryStorage, respx_mock: respx.MockRouter
+) -> None:
+    _fake_github(respx_mock, subject=7, email=VICTIM, verified=True)
+    first = browser(app)
+    assert _provider_sign_in(first).status_code == 303
+    deleted = stored_user(storage)
+    start_audit(first)
+    assert first.delete("/api/account").status_code == 204
+
+    again = browser(app)
+    assert _provider_sign_in(again).status_code == 303
+
+    reopened = stored_user(storage)  # the address is in use again
+    assert reopened.id != deleted.id
+    assert reopened.email_verified is True
+    audit_id = start_audit(again)  # 202: the new account can audit
+    assert [entry["id"] for entry in again.get(HISTORY).json()] == [audit_id]
