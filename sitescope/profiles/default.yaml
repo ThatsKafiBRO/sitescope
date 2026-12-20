@@ -1,0 +1,106 @@
+# Default scoring profile.
+#
+# Weights come from the rule catalogue and thresholds from the rule parameters
+# table of the architecture document. Thresholds are starting values that get
+# tuned against real sites later; the C1 and C2 limits are the ones Google
+# publishes.
+#
+# A "full" value earns the whole weight and a "zero" value earns nothing; the
+# ratio scales linearly in between. Ratios are fractions (0.5 = 50 %). Rules
+# that count satisfied items have no thresholds.
+
+categories:
+  A: 20
+  B: 20
+  C: 20
+  D: 20
+  E: 20
+
+rules:
+  # A - Accessibility
+  A1:  # text alternatives
+    weight: 5
+    params: {full_ratio: 1.0, zero_ratio: 0.5}
+  A2:  # colour contrast
+    weight: 4
+    params: {full_ratio: 1.0, zero_ratio: 0.7}
+  A3:  # forms
+    weight: 4
+    params: {full_ratio: 1.0, zero_ratio: 0.5}
+  A4:  # structure, 4 items
+    weight: 4
+  A5:  # keyboard and focus, 3 items
+    weight: 3
+
+  # B - SEO
+  B1:  # title and description, 3 items
+    weight: 5
+    params:
+      title_min: 10
+      title_max: 60
+      description_min: 50
+      description_max: 160
+  B2:  # crawlability, 5 items; the fifth is the broken internal link ratio
+    weight: 6
+    params: {broken_links_full_ratio: 0.0, broken_links_zero_ratio: 0.1}
+  B3:  # structured data, 4 items
+    weight: 4
+  B4:  # mobile friendliness; the third item is the tap target ratio
+    weight: 5
+    params: {tap_targets_full_ratio: 1.0, tap_targets_zero_ratio: 0.7}
+
+  # C - Performance
+  C1:  # loading (largest contentful paint)
+    weight: 6
+    params: {lcp_full_ms: 2500, lcp_zero_ms: 4000}
+  C2:  # stability and responsiveness
+    weight: 5
+    params:
+      cls_full: 0.1
+      cls_zero: 0.25
+      tbt_full_ms: 200
+      tbt_zero_ms: 600
+  C3:  # page weight; 1 MB is taken as 1 000 000 bytes
+    weight: 4
+    params:
+      bytes_full: 1500000
+      bytes_zero: 5000000
+      requests_full: 50
+      requests_zero: 150
+  C4:  # images
+    weight: 3
+    params: {full_ratio: 1.0, zero_ratio: 0.3}
+  C5:  # caching and compression
+    weight: 2
+    params: {full_ratio: 1.0, zero_ratio: 0.5}
+
+  # D - Security
+  D1:  # HTTPS, 3 items
+    weight: 6
+  D2:  # security headers, 4 headers
+    weight: 6
+  D3:  # cookies
+    weight: 3
+    params: {full_ratio: 1.0, zero_ratio: 0.0}
+  D4:  # mixed content
+    weight: 3
+    params: {violations_full: 0, violations_zero: 3}
+  D5:  # information leakage
+    weight: 2
+    params: {headers_full: 0, headers_zero: 2}
+
+  # E - Content
+  E1:  # readability (AI)
+    weight: 7
+    params: {ai_score_full: 3, ai_score_zero: 0}
+  E2:  # text alternative quality (AI)
+    weight: 5
+    params: {full_ratio: 1.0, zero_ratio: 0.4}
+  E3:  # link texts
+    weight: 3
+    params: {full_ratio: 1.0, zero_ratio: 0.7}
+  E4:  # language consistency (AI)
+    weight: 3
+    params: {errors_per_1000_words_full: 1, errors_per_1000_words_zero: 10}
+  E5:  # trust signals, 3 items
+    weight: 2
