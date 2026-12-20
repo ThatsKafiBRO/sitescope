@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 
 from sitescope.core.models import AuditRequest, AuditResult, Category, Finding, Model
 from sitescope.core.urlguard import normalize
-from sitescope.ports.storage import Storage, User
+from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.auth import SESSION_COOKIE, current_user
 from sitescope.web.events import AuditEvents
 
@@ -21,6 +21,24 @@ _ACTIVE = ("queued", "running")
 _NOT_FINISHED = "Denetim henüz bitmedi."
 _SIGN_IN = "Önce giriş yapın."
 _BOTH_NEEDS_SIGN_IN = "İki görünüm birden için giriş yapmalısınız."
+_MODEL_NEEDS_SIGN_IN = "Model seçimi için giriş yapmalısınız."
+MODEL_NOT_OPEN = "Bu model seçeneği hesabınıza açık değil."
+
+ModelChoice = Literal["auto", "gemini", "claude"]
+
+
+def open_models(level: AccessLevel | None) -> tuple[ModelChoice, ...]:
+    """The models an account may choose (None: a visitor, who has no AI). Claude is
+    paid, so only an account with access is offered it. The form shows these and
+    the server checks against them: a request can be written by hand."""
+    if level is None:
+        return ()
+    return ("auto", "gemini", "claude") if level == "privileged" else ("auto", "gemini")
+
+
+def _signed_in_level(user: User | None) -> AccessLevel | None:
+    return "standard" if user else None
+
 
 # What is kept for an account; the privacy page lists these.
 STORED_DATA = (
@@ -50,6 +68,7 @@ class AuditStart(Model):
     url: str
     categories: list[Category]
     viewport: Literal["mobile", "desktop", "both"]
+    model: ModelChoice = "auto"
 
 
 class PageView(Model):
@@ -68,13 +87,24 @@ class HistoryEntry(Model):
 class Audits(Protocol):
     """What the endpoints need from the audit line; wired in the composition root."""
 
-    async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
+    async def start(
+        self,
+        request: AuditRequest,
+        user_id: str | None = None,
+        *,
+        model: ModelChoice = "auto",
+    ) -> str:
         """Put the audit in line for the account (None: a visitor); return its new,
         unguessable id."""
         ...
 
     async def start_both(
-        self, url: str, categories: list[Category], user_id: str | None = None
+        self,
+        url: str,
+        categories: list[Category],
+        user_id: str | None = None,
+        *,
+        model: ModelChoice = "auto",
     ) -> list[str]:
         """Put the two linked audits of both views in line; their ids, mobile first."""
         ...
@@ -95,8 +125,10 @@ def add_api(
     storage: Storage,
     events: AuditEvents,
     admit: Admit | None = None,
+    account_level: Callable[[User | None], AccessLevel | None] = _signed_in_level,
 ) -> None:
-    """Add the JSON endpoints to the application."""
+    """Add the JSON endpoints to the application. ``account_level`` tells which
+    models an account may choose; without it nobody is offered Claude."""
     # Audit id -> the account that started it in this process; None for a visitor.
     # An account's stored audits are read from the storage, so they stay its own
     # after a restart; this covers the audits that are not stored yet.
@@ -146,6 +178,14 @@ def add_api(
             raise HTTPException(status_code=401, detail=_SIGN_IN)
         if request.viewport == "both" and user is None:
             raise HTTPException(status_code=401, detail=_BOTH_NEEDS_SIGN_IN)
+        # Before the quota: a refused choice counts no audit.
+        chosen = request.model
+        if chosen != "auto" and chosen not in open_models(account_level(user)):
+            if user is None:
+                raise HTTPException(status_code=401, detail=_MODEL_NEEDS_SIGN_IN)
+            raise HTTPException(status_code=403, detail=MODEL_NOT_OPEN)
+        # The line's own default is not named, so a line without the choice still fits.
+        model: dict[str, ModelChoice] = {} if chosen == "auto" else {"model": chosen}
         if admit is not None:
             # Not the forwarded headers: a client can write them itself.
             address = http.client.host if http.client else "unknown"
@@ -153,14 +193,16 @@ def add_api(
             await admit(user, site.host, address)
         owner = user.id if user else None
         if request.viewport == "both":
-            ids = await audits.start_both(request.url, request.categories, owner)
+            ids = await audits.start_both(
+                request.url, request.categories, owner, **model
+            )
         else:
             single = AuditRequest(
                 url=request.url,
                 categories=request.categories,
                 viewport=request.viewport,
             )
-            ids = [await audits.start(single, owner)]
+            ids = [await audits.start(single, owner, **model)]
         owners.update(dict.fromkeys(ids, owner))
         started = await view(ids[0])
         return started.model_copy(update={"linked": tuple(ids[1:])})
