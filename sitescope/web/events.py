@@ -93,8 +93,10 @@ def add_events(app: FastAPI, events: AuditEvents) -> None:
         if not events.known(audit_id):
             raise HTTPException(status_code=404)
         seen = last_event_id or ""
+        # int() raises on very long digit strings; no event number comes near ten digits.
+        after = int(seen) if seen.isdecimal() and len(seen) <= 10 else 0
         return StreamingResponse(
-            events.stream(audit_id, int(seen) if seen.isdecimal() else 0),
+            events.stream(audit_id, after),
             media_type="text/event-stream",
             # The second header stops reverse proxies from holding events back.
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
