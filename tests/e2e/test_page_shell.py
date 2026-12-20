@@ -86,3 +86,21 @@ def test_home_page_follows_the_content_policy_and_counts_the_real_rules() -> Non
     assert str(rules) in [span.text() for span in tree.css("main li > span")]
     # The scope cards are real check boxes inside their labels.
     assert len(tree.css('label input[name="categories"][type="checkbox"]')) == 5
+
+
+def test_category_and_page_details_follow_the_content_policy() -> None:
+    with _client() as client:
+        audit_id = _audit(client)
+        category = _clean(client, f"/a/{audit_id}/categories/B")
+        page = _clean(client, f"/a/{audit_id}/pages/1")
+
+    for tree in (category, page):
+        # Rules open and close without a script; the trail leads back to the result.
+        assert tree.css("main details > summary")
+        assert tree.css_first(f'nav[aria-label="Yol izi"] a[href="/a/{audit_id}"]')
+    # Every rule row of a category says its state in words, not by colour alone.
+    rows = category.css("main details > summary")
+    assert all(row.css_first(".badge") is not None for row in rows)
+    # A finding says its severity in a badge; these two pages carry no script.
+    assert page.css_first("main details li .badge") is not None
+    assert not category.css("script") and not page.css("script")

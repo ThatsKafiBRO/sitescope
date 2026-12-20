@@ -1,17 +1,25 @@
 {# Finding text comes from audited pages: it is only ever printed escaped, never marked safe. #}
+{% set severity_badges = {
+  "critical": ("badge-poor", "✕"),
+  "serious": ("badge-poor", "✕"),
+  "moderate": ("badge-fair", "◐"),
+  "minor": ("badge-none", "–"),
+} %}
 {% macro finding_list(findings, severity_names) %}
-<ul class="mt-3 space-y-3 border-t border-slate-200 pt-3">
+<ul class="flex flex-col gap-3">
   {% for finding in findings %}
-  <li>
-    <p><strong>{{ severity_names[finding.severity] }}:</strong> {{ finding.message }}</p>
-    <p class="break-all text-sm text-slate-700">
+  {% set kind, mark = severity_badges[finding.severity] %}
+  <li class="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3.5">
+    <p class="flex flex-wrap items-center gap-2"><span class="badge {{ kind }}">{{ mark }} {{ severity_names[finding.severity] }}</span> <span class="min-w-0 text-sm font-semibold">{{ finding.message }}</span></p>
+    <p class="text-[13px] break-all text-slate-600">
       Sayfa: {{ finding.page_url }}
-      {% if finding.selector %}· Seçici: <code>{{ finding.selector }}</code>{% endif %}
-      {% if finding.header %}· Başlık: <code>{{ finding.header }}</code>{% endif %}
+      {% if finding.selector %}· Seçici: <code class="font-mono">{{ finding.selector }}</code>{% endif %}
+      {% if finding.header %}· Başlık: <code class="font-mono">{{ finding.header }}</code>{% endif %}
       {% if finding.resource_url %}· Kaynak: {{ finding.resource_url }}{% endif %}
     </p>
     {% if finding.snippet %}
-    <pre class="mt-1 overflow-x-auto rounded bg-slate-100 p-2 text-sm"><code>{{ finding.snippet }}</code></pre>
+    {# No copy button here: these pages carry no script at all; the text can be selected. #}
+    <pre class="code"><code>{{ finding.snippet }}</code></pre>
     {% endif %}
   </li>
   {% endfor %}
