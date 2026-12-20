@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import respx
 
 from sitescope.adapters.perflab.none import NoPerfLab
@@ -22,8 +22,8 @@ def stored(name: str) -> Any:
     return json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def answer(name: str, status: int = 200) -> httpx.Response:
-    return httpx.Response(status, json=stored(name))
+def answer(name: str, status: int = 200) -> httpx2.Response:
+    return httpx2.Response(status, json=stored(name))
 
 
 START_RUNS = ["start_run1", "start_run2", "start_run3"]
@@ -130,7 +130,7 @@ async def test_error_answer_leaves_the_page_unmeasured() -> None:
 
 @respx.mock
 async def test_timeout_leaves_the_page_unmeasured() -> None:
-    respx.get(ENDPOINT).mock(side_effect=httpx.ReadTimeout("slow"))
+    respx.get(ENDPOINT).mock(side_effect=httpx2.ReadTimeout("slow"))
 
     assert await client().measure([START], "mobile") == {}
 
@@ -139,9 +139,9 @@ async def test_timeout_leaves_the_page_unmeasured() -> None:
 async def test_answer_without_lab_values_leaves_the_page_unmeasured() -> None:
     respx.get(ENDPOINT).mock(
         side_effect=[
-            httpx.Response(200, text="not json"),
-            httpx.Response(200, json={"lighthouseResult": {"audits": {}}}),
-            httpx.Response(200, json=["unexpected"]),
+            httpx2.Response(200, text="not json"),
+            httpx2.Response(200, json={"lighthouseResult": {"audits": {}}}),
+            httpx2.Response(200, json=["unexpected"]),
         ]
     )
 
