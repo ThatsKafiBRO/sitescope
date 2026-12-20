@@ -26,3 +26,158 @@
     top: 0.5rem;
   }
 }
+
+/* The shared parts of the interface; the templates name them instead of repeating
+   the utilities. Status is never told by colour alone: every badge carries a mark. */
+@layer components {
+  .link {
+    @apply text-blue-700 underline transition-colors duration-150 hover:text-blue-900 motion-reduce:transition-none;
+  }
+
+  .btn {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 text-[15px] font-semibold no-underline transition-colors duration-150 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-primary {
+    @apply bg-blue-700 text-white hover:bg-blue-900;
+  }
+
+  .btn-outline {
+    @apply border border-slate-300 bg-white text-slate-900 hover:bg-slate-100;
+  }
+
+  .btn-plain {
+    @apply px-3.5 font-medium text-slate-700 hover:text-blue-900;
+  }
+
+  .btn-danger {
+    @apply bg-red-700 text-white hover:bg-red-900;
+  }
+
+  .field {
+    @apply block min-h-11 w-full rounded-lg border border-slate-400 bg-white px-3 text-base text-slate-900;
+  }
+
+  .label {
+    @apply block text-[15px] font-semibold;
+  }
+
+  .hint {
+    @apply text-sm text-slate-600;
+  }
+
+  .field-error {
+    @apply mt-1 text-sm font-semibold text-red-700;
+  }
+
+  .card {
+    @apply rounded-xl border border-slate-200 bg-white;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-semibold whitespace-nowrap;
+  }
+
+  .badge-good {
+    @apply bg-green-100 text-green-900;
+  }
+
+  .badge-fair {
+    @apply bg-amber-100 text-orange-900;
+  }
+
+  .badge-poor {
+    @apply bg-red-100 text-red-900;
+  }
+
+  .badge-none {
+    @apply bg-slate-200 text-slate-700;
+  }
+
+  .badge-info {
+    @apply bg-blue-50 text-blue-900;
+  }
+
+  /* Score ring and score bar: the band sets the colour, the SVG attributes the size. */
+  .band-good {
+    --band: var(--color-green-700);
+  }
+
+  .band-fair {
+    --band: var(--color-amber-700);
+  }
+
+  .band-poor {
+    --band: var(--color-red-700);
+  }
+
+  .band-fill {
+    fill: var(--band);
+  }
+
+  .band-stroke {
+    stroke: var(--band);
+  }
+
+  .notice {
+    @apply rounded-lg border px-4 py-3 text-[15px];
+  }
+
+  .notice-info {
+    @apply border-blue-700 bg-blue-50 text-blue-900;
+  }
+
+  .notice-warn {
+    @apply border-amber-700 bg-amber-100 text-orange-900;
+  }
+
+  .notice-error {
+    @apply border-red-700 bg-red-100 text-red-900;
+  }
+
+  .table-card {
+    @apply overflow-x-auto rounded-xl border border-slate-200 bg-white;
+  }
+
+  .data-table {
+    @apply w-full border-separate border-spacing-0 text-left text-sm;
+  }
+
+  .data-table th,
+  .data-table td {
+    @apply border-b border-slate-200 px-[18px] py-3 align-top;
+  }
+
+  .data-table thead th {
+    @apply font-semibold text-slate-600;
+  }
+
+  .data-table tbody th {
+    @apply font-medium;
+  }
+
+  .data-table tbody tr:last-child > * {
+    @apply border-b-0;
+  }
+
+  .code {
+    @apply block w-full overflow-x-auto rounded-lg bg-slate-900 px-3 py-2.5 font-mono text-[13px] leading-relaxed text-slate-200;
+  }
+
+  .trail {
+    @apply text-sm text-slate-600;
+  }
+
+  /* Rows that open: the marker is drawn by the row itself. */
+  .fold > summary {
+    @apply flex min-h-14 cursor-pointer list-none flex-wrap items-center gap-3 px-[18px] py-2 hover:bg-slate-50;
+  }
+
+  .fold > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .fold[open] > summary {
+    @apply bg-slate-50;
+  }
+}

@@ -1,99 +1,150 @@
 {% extends "base.html" %}
+{% from "_ui.html" import bar, copy_button %}
 {% set card = result.scorecard %}
 {% block title %}{{ result.site.host }} denetim sonucu – SiteScope{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-bold break-words">{{ result.site.host }} denetim sonucu</h1>
-<p class="mt-2 text-slate-700">{{ card.pages | length }} / {{ result.plan.pages | length }} sayfa denetlendi</p>
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div class="flex min-w-0 flex-col gap-1.5">
+    <h1 class="text-3xl leading-tight font-bold break-words">{{ result.site.host }} denetim sonucu</h1>
+    <p class="text-[15px] text-slate-600">{{ viewport }} görünüm · {{ card.pages | length }} / {{ result.plan.pages | length }} sayfa denetlendi</p>
+  </div>
+  {% if request.app.state.report_links %}
+  <div class="flex flex-wrap gap-2">
+    <a class="btn btn-outline" href="/api/audits/{{ audit_id }}/report.md">Markdown</a>
+    <a class="btn btn-primary" href="/api/audits/{{ audit_id }}/report.pdf">PDF indir</a>
+  </div>
+  {% endif %}
+</div>
 
-{% if scope %}
-{# A partial audit is not a site score: the scope is named and the total stays hidden. #}
-<p class="mt-6 inline-block rounded border border-slate-400 bg-white px-3 py-1 text-lg font-semibold">Kapsam: {{ scope }}</p>
-{% else %}
-<section aria-labelledby="toplam-baslik" class="mt-8 rounded-lg border border-slate-300 bg-white p-6">
-  <h2 id="toplam-baslik" class="text-xl font-semibold">Toplam puan</h2>
-  <p class="mt-2 text-5xl font-bold">{{ card.score | number }} / {{ card.max_score | number }}</p>
-  <p class="mt-2 text-slate-700">Uygulanamayan kuralların ağırlığı en yüksek puandan düşülür.</p>
-</section>
-{% endif %}
-
-<section aria-labelledby="kategori-baslik" class="mt-8">
-  <h2 id="kategori-baslik" class="text-xl font-semibold">Kategori puanları</h2>
-  <table class="mt-3 w-full border border-slate-300 bg-white text-left">
-    <thead>
-      <tr class="border-b border-slate-300">
-        <th scope="col" class="px-4 py-2">Kategori</th>
-        <th scope="col" class="px-4 py-2">Puan</th>
-        <th scope="col" class="px-4 py-2">Ayrıntı</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for category in card.categories %}
-      <tr class="border-b border-slate-200">
-        <th scope="row" class="px-4 py-2 font-normal">{{ category_names[category.category] }}</th>
-        <td class="px-4 py-2 text-lg font-semibold">{{ category.score | number }} / {{ category.max_score | number }}</td>
-        <td class="px-4 py-2"><a class="underline" href="/a/{{ audit_id }}/categories/{{ category.category }}" aria-label="Ayrıntı: {{ category_names[category.category] }}">Ayrıntı</a></td>
-      </tr>
+<section aria-label="Özet" class="card mt-6 flex flex-wrap gap-6 p-7">
+  {% if scope %}
+  {# A partial audit is not a site score: the scope is named and the total stays hidden. #}
+  <div class="flex flex-1 basis-64 items-center">
+    <p class="rounded-lg border border-blue-700 bg-blue-50 px-3 py-2 text-lg font-semibold text-blue-900">Kapsam: {{ scope }}</p>
+  </div>
+  {% else %}
+  {% set total = band(card.score, card.max_score) %}
+  <div class="flex flex-1 basis-80 items-center gap-6">
+    <svg role="img" aria-label="Toplam puan {{ card.score | number }} / {{ card.max_score | number }}" width="156" height="156" viewBox="0 0 156 156" class="band-{{ total.key }} flex-none">
+      <circle cx="78" cy="78" r="66" fill="none" stroke-width="12" class="stroke-slate-200"></circle>
+      {% if card.score > 0 %}
+      <circle cx="78" cy="78" r="66" fill="none" stroke-width="12" stroke-linecap="round" stroke-dasharray="{{ (total.ratio * 414.7) | round(1) }} 414.7" transform="rotate(-90 78 78)" class="band-stroke"></circle>
+      {% endif %}
+      <text x="78" y="76" text-anchor="middle" class="fill-slate-900 text-[44px] font-bold tabular-nums">{{ card.score | number }}</text>
+      <text x="78" y="100" text-anchor="middle" class="fill-slate-600 text-[15px]">/ {{ card.max_score | number }}</text>
+    </svg>
+    <div class="flex flex-col items-start gap-2">
+      <h2 class="text-[15px] font-semibold text-slate-600">Toplam puan</h2>
+      <p class="badge badge-{{ total.key }} text-[15px]">{{ total.label }}</p>
+      <p class="max-w-64 text-sm text-slate-600">{{ card.max_score | number }} üzerinden {{ card.score | number }} puan. Uygulanamayan kuralların ağırlığı en yüksek puandan düşülür.</p>
+    </div>
+  </div>
+  {% endif %}
+  {% if top_fixes %}
+  <div class="flex min-w-0 flex-[2] basis-96 flex-col gap-3">
+    <h2 class="text-[17px] font-bold">En çok puan kazandıracak üç düzeltme</h2>
+    <ul class="flex flex-col gap-3">
+      {% for rule in top_fixes %}
+      <li>
+        <a href="/a/{{ audit_id }}/categories/{{ rule.rule_id[0] }}" class="flex min-h-12 items-center justify-between gap-3 rounded-lg border border-slate-200 px-3.5 py-2 text-slate-900 no-underline transition-colors duration-150 hover:border-blue-700 motion-reduce:transition-none">
+          <span class="flex min-w-0 flex-col gap-0.5">
+            <span class="text-[15px] font-semibold">{{ rule_names.get(rule.rule_id, rule.rule_id) }}</span>
+            <span class="text-[13px] text-slate-600"><span class="font-mono">{{ rule.rule_id }}</span> · {{ category_names[rule.rule_id[0]] }}</span>
+          </span>
+          <span class="badge badge-good text-sm">+{{ gains[rule.rule_id] | number }} puan</span>
+        </a>
+      </li>
       {% endfor %}
-    </tbody>
-  </table>
+    </ul>
+  </div>
+  {% endif %}
 </section>
 
-<section aria-labelledby="sayfa-baslik" class="mt-8">
-  <h2 id="sayfa-baslik" class="text-xl font-semibold">Sayfalar</h2>
-  <table class="mt-3 w-full border border-slate-300 bg-white text-left">
-    <thead>
-      <tr class="border-b border-slate-300">
-        <th scope="col" class="px-4 py-2">Sayfa</th>
-        <th scope="col" class="px-4 py-2">Puan</th>
-        <th scope="col" class="px-4 py-2">Ayrıntı</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for url in result.plan.pages %}
-      {% set page = page_scores.get(url) %}
-      <tr class="border-b border-slate-200">
-        {% set notes = result.page_notes.get(url, []) %}
-        <th scope="row" class="break-all px-4 py-2 font-normal">{{ url }}{% if page %}{% for note in notes %}<br><span class="text-sm"><strong>Not:</strong> {{ note }}</span>{% endfor %}{% endif %}</th>
-        {% if page %}
-        <td class="px-4 py-2">{{ page.score | number }} / {{ page.max_score | number }}</td>
-        <td class="px-4 py-2"><a class="underline" href="/a/{{ audit_id }}/pages/{{ loop.index }}" aria-label="Ayrıntı: {{ url }}">Ayrıntı</a></td>
-        {% else %}
-        <td class="px-4 py-2" colspan="2"><strong>Atlandı:</strong> {{ notes[0] if notes else skipped_reason }}</td>
-        {% endif %}
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<section aria-labelledby="kategori-baslik" class="mt-6">
+  <h2 id="kategori-baslik" class="text-xl font-bold">Kategori puanları</h2>
+  <ul class="mt-3 flex flex-wrap gap-3.5">
+    {% for category in card.categories %}
+    <li class="flex flex-1 basis-48">
+      <a href="/a/{{ audit_id }}/categories/{{ category.category }}" class="card flex w-full flex-col gap-2.5 p-[18px] text-slate-900 no-underline transition-colors duration-150 hover:border-blue-700 motion-reduce:transition-none">
+        <span class="text-[15px] font-semibold">{{ category_names[category.category] }}</span>
+        <span class="text-[26px] leading-tight font-bold tabular-nums">{{ category.score | number }} / {{ category.max_score | number }}</span>
+        {{ bar(category.score, category.max_score) }}
+        <span class="text-[13px] text-slate-600">{{ category_findings[category.category] }} bulgu</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section aria-labelledby="sayfa-baslik" class="mt-6">
+  <h2 id="sayfa-baslik" class="text-xl font-bold">Sayfalar</h2>
+  <div class="table-card mt-3">
+    <table aria-labelledby="sayfa-baslik" class="data-table min-w-[560px]">
+      <thead>
+        <tr>
+          <th scope="col">Sayfa</th>
+          <th scope="col">Puan</th>
+          <th scope="col">Bulgular</th>
+          <th scope="col">Ayrıntı</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for url in result.plan.pages %}
+        {% set page = page_scores.get(url) %}
+        <tr>
+          {% set notes = result.page_notes.get(url, []) %}
+          <th scope="row" class="break-all">{{ url }}{% if page %}{% for note in notes %}<br><span class="text-sm text-slate-700"><strong>Not:</strong> {{ note }}</span>{% endfor %}{% endif %}</th>
+          {% if page %}
+          <td class="w-36 font-semibold tabular-nums"><span class="mb-1.5 block">{{ page.score | number }} / {{ page.max_score | number }}</span>{{ bar(page.score, page.max_score) }}</td>
+          <td class="text-slate-600 tabular-nums">{{ page_findings[url] }}</td>
+          <td><a class="link" href="/a/{{ audit_id }}/pages/{{ loop.index }}" aria-label="Ayrıntı: {{ url }}">Ayrıntı</a></td>
+          {% else %}
+          <td colspan="3" class="text-slate-700"><span class="badge badge-none">– Atlandı</span> {{ notes[0] if notes else skipped_reason }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
 
 {% if plan and (plan["items"] or plan["meta_descriptions"]) %}
 {# The plan is a model's answer about audited pages: printed escaped, never marked safe. #}
-<section aria-labelledby="plan-baslik" class="mt-8">
-  <h2 id="plan-baslik" class="text-xl font-semibold">Düzeltme planı</h2>
-  <p class="mt-2 text-slate-700">Yapay zekâ önerisidir; sıra, her kuralın geri kazandırabileceği puana göredir. Örnek kodu kopyalamak için alanını seçin.</p>
+<section aria-labelledby="plan-baslik" class="mt-6">
+  <div class="flex flex-wrap items-center gap-2.5">
+    <h2 id="plan-baslik" class="text-xl font-bold">Düzeltme planı</h2>
+    <span class="badge badge-info">Yapay zekâ önerisi</span>
+  </div>
+  <p class="mt-2 text-[15px] text-slate-700">Yapay zekâ önerisidir; sıra, her kuralın geri kazandırabileceği puana göredir. Örnek kodu kopyalamak için alanını seçin.</p>
   {% if plan["items"] %}
-  <ol class="mt-3 space-y-3">
+  <ol class="mt-3 flex flex-col gap-3">
     {% for item in plan["items"] %}
-    <li class="rounded-lg border border-slate-300 bg-white p-6">
-      <h3 class="text-lg font-semibold">{{ item.priority }}. {{ item.title }}</h3>
-      <p class="mt-1 text-sm text-slate-700">Kural: {{ item.rule_id }}{% if item.rule_id in gains %} · Beklenen kazanç: en çok {{ gains[item.rule_id] | number }} puan{% endif %}</p>
-      <p class="mt-2">{{ item.steps }}</p>
+    <li class="card flex min-w-0 flex-col gap-2 p-5">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h3 class="text-base font-bold">{{ item.priority }}. {{ item.title }}</h3>
+        {% if item.rule_id in gains %}<span class="badge badge-good">en çok +{{ gains[item.rule_id] | number }} puan</span>{% endif %}
+      </div>
+      <p class="text-[13px] text-slate-600">Kural: <span class="font-mono">{{ item.rule_id }}</span></p>
+      <p class="text-sm leading-relaxed text-slate-700">{{ item.steps }}</p>
       {% if item.example_code %}
       {# A read-only field: selecting it selects exactly the code, without a script. #}
-      <label for="plan-kod-{{ loop.index }}" class="mt-3 block font-semibold">Örnek kod</label>
-      <textarea id="plan-kod-{{ loop.index }}" readonly wrap="off" spellcheck="false" rows="{{ item.example_code.splitlines() | length }}" class="mt-1 block w-full rounded border border-slate-400 bg-slate-100 px-3 py-2 text-sm">{{ item.example_code }}</textarea>
+      <label for="plan-kod-{{ loop.index }}" class="label mt-1">Örnek kod</label>
+      <div class="flex items-start gap-2">
+        <textarea id="plan-kod-{{ loop.index }}" readonly wrap="off" spellcheck="false" rows="{{ item.example_code.splitlines() | length }}" class="code min-w-0 flex-1">{{ item.example_code }}</textarea>
+        {{ copy_button("plan-kod-" ~ loop.index, loop.index ~ ". örnek kod") }}
+      </div>
       {% endif %}
     </li>
     {% endfor %}
   </ol>
   {% endif %}
   {% if plan["meta_descriptions"] %}
-  <h3 class="mt-6 text-lg font-semibold">Önerilen meta açıklamaları</h3>
-  <ul class="mt-3 space-y-3">
+  <h3 class="mt-6 text-base font-bold">Önerilen meta açıklamaları</h3>
+  <ul class="card mt-3 flex flex-col gap-3 p-5">
     {% for suggestion in plan["meta_descriptions"] %}
     <li>
-      <p class="break-all text-sm text-slate-700">Sayfa: {{ suggestion.url }}</p>
-      <p>{{ suggestion.description }}</p>
+      <p class="text-[13px] break-all text-slate-600">Sayfa: {{ suggestion.url }}</p>
+      <p class="text-[15px]">{{ suggestion.description }}</p>
     </li>
     {% endfor %}
   </ul>
@@ -101,3 +152,4 @@
 </section>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', path='copy.js') }}" defer></script>{% endblock %}

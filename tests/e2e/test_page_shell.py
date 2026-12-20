@@ -1,0 +1,73 @@
+"""Every page of the real application is served under the content policy it sends:
+no style attribute, no script written into the page, nothing from another address."""
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
+
+from sitescope.adapters.browser.fake import FakeBrowser
+from sitescope.adapters.http.fake import FakeHttp
+from sitescope.adapters.storage import MemoryStorage
+from sitescope.config import Settings
+from sitescope.main import build_app
+
+FIXTURES = Path(__file__).parents[1] / "fixtures"
+REQUEST = {"url": "http://flawed.test", "categories": ["A", "B", "D"]}
+
+
+def _client() -> TestClient:
+    app = build_app(
+        Settings(_env_file=None, allow_private_hosts=True),
+        browser=FakeBrowser(FIXTURES / "snapshots"),
+        http=FakeHttp({}),
+        storage=MemoryStorage(),
+    )
+    return TestClient(app, follow_redirects=False)
+
+
+def _audit(client: TestClient) -> str:
+    started = client.post("/api/audits", json={**REQUEST, "viewport": "mobile"})
+    audit_id: str = started.json()["id"]
+    client.get(f"/api/audits/{audit_id}/events")  # ends when the audit does
+    return audit_id
+
+
+def _clean(client: TestClient, path: str) -> HTMLParser:
+    """The page at the path, after checking what the policy would refuse."""
+    response = client.get(path)
+    assert response.status_code == 200, path
+    assert "default-src 'self'" in response.headers["content-security-policy"]
+    assert "style=" not in response.text, path
+    tree = HTMLParser(response.text)
+    for script in tree.css("script"):
+        # Either a file of the application or data that is read, never run.
+        src = script.attributes.get("src") or ""
+        if "/static/" in src:
+            assert not script.text().strip(), path
+        else:
+            assert script.attributes.get("type") == "application/json", path
+    for node in tree.css("[src], link[href]"):
+        address = node.attributes.get("src") or node.attributes.get("href") or ""
+        assert "/static/" in address, (path, address)
+    assert len(tree.css("h1")) == 1, path
+    return tree
+
+
+def test_shell_and_result_page_follow_the_content_policy() -> None:
+    with _client() as client:
+        audit_id = _audit(client)
+        tree = _clean(client, f"/a/{audit_id}")
+        icon = tree.css_first('link[rel="icon"]')
+        assert icon is not None
+        served = client.get(str(icon.attributes["href"]))
+        report = tree.css_first(f'a[href="/api/audits/{audit_id}/report.md"]')
+        assert report is not None  # shown because the reports are wired
+        markdown = client.get(str(report.attributes["href"]))
+
+    assert served.headers["content-type"].startswith("image/svg+xml")
+    assert markdown.status_code == 200
+    assert tree.css_first('meta[name="description"]') is not None
+    assert tree.css_first('header a[href="/"]') is not None
+    # The band of a score is drawn with SVG attributes, never with a style.
+    assert tree.css_first("svg rect[width$='%']") is not None

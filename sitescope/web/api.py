@@ -447,6 +447,7 @@ def add_api(
 
     if reports is not None:
         writers = reports
+        app.state.report_links = True  # the result page links to the two reports
 
         @app.get("/api/audits/{audit_id}/report.md")
         async def report_markdown(audit_id: str) -> Response:

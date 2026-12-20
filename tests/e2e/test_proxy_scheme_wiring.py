@@ -58,7 +58,10 @@ def test_behind_the_proxy_the_pages_follow_the_scheme_of_the_visitor(
         )
 
     # The style sheet: over http the browser blocks it as mixed content.
-    assert _static_links(home.text) == ["https://testserver/static/app.css"]
+    assert _static_links(home.text) == [
+        "https://testserver/static/app.css",
+        "https://testserver/static/favicon.svg",
+    ]
     # The form is accepted and sends the visitor on within the same address.
     assert started.status_code == 303
     assert started.headers["location"].startswith("/a/")
@@ -79,8 +82,9 @@ def test_a_scheme_the_client_wrote_itself_is_not_believed(tmp_path: Path) -> Non
         home = client.get("/", headers={"X-Forwarded-Proto": "https, http"})
         unknown = client.get("/", headers={"X-Forwarded-Proto": "javascript"})
 
-    assert _static_links(home.text) == ["http://testserver/static/app.css"]
-    assert _static_links(unknown.text) == ["http://testserver/static/app.css"]
+    plain = ["http://testserver/static/app.css", "http://testserver/static/favicon.svg"]
+    assert _static_links(home.text) == plain
+    assert _static_links(unknown.text) == plain
 
 
 def test_without_the_setting_the_scheme_header_is_not_read(tmp_path: Path) -> None:
@@ -88,5 +92,8 @@ def test_without_the_setting_the_scheme_header_is_not_read(tmp_path: Path) -> No
         home = client.get("/", headers=HTTPS)
         slash = client.get("/login/", headers=HTTPS)
 
-    assert _static_links(home.text) == ["http://testserver/static/app.css"]
+    assert _static_links(home.text) == [
+        "http://testserver/static/app.css",
+        "http://testserver/static/favicon.svg",
+    ]
     assert slash.headers["location"] == "http://testserver/login"

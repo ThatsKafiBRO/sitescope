@@ -1,7 +1,9 @@
 """Server-rendered pages: a Jinja shell filled from an audit result."""
 
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -12,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from sitescope.core.models import AuditResult, Category, Model
+from sitescope.core.rules import registry
 from sitescope.core.urlguard import Reason, check_address, normalize
 from sitescope.ports.storage import AccessLevel, User
 from sitescope.web.api import (
@@ -171,8 +174,30 @@ class _Templates(Jinja2Templates):
         return response
 
 
+# Presentation only, the score is not touched: the least share of the highest score
+# for each wording. The total, the category bars and the page bars all read this.
+_BANDS = (
+    (0.8, "good", "✓ İyi"),
+    (0.5, "fair", "◐ Geliştirilmeli"),
+    (0.0, "poor", "✕ Zayıf"),
+)
+
+
+def _band(score: float, max_score: float) -> dict[str, object]:
+    ratio = score / max_score if max_score else 0.0
+    key, label = next((key, label) for least, key, label in _BANDS if ratio >= least)
+    return {"key": key, "label": label, "ratio": ratio}
+
+
+def _rule_names() -> dict[str, str]:
+    registry.load_rules()
+    return {rule.id: rule.title for rule in registry.select()}
+
+
 _templates = _Templates(directory=_HERE / "templates")
 _templates.env.filters["number"] = _number
+_templates.env.globals["band"] = _band
+_templates.env.globals["version"] = version("sitescope")
 
 
 def _address_error(url: str, allow_private_hosts: bool) -> str | None:
@@ -202,6 +227,8 @@ def _open_choices(
 
 
 def _add_form(app: FastAPI, form: AuditForm) -> None:
+    app.state.audit_form = True  # the header links to the home page
+
     def show(
         request: Request,
         values: dict[str, object] | None = None,
@@ -384,6 +411,8 @@ def add_pages(
             request, "privacy.html", {"stored_data": STORED_DATA}
         )
 
+    rule_names = _rule_names()
+
     async def loaded(audit_id: str) -> AuditResult:
         result = await load_result(audit_id)
         if result is None:
@@ -402,6 +431,7 @@ def add_pages(
             "audit_id": audit_id,
             "category_names": _CATEGORY_NAMES,
             "severity_names": _SEVERITY_NAMES,
+            "rule_names": rule_names,
             **extra,
         }
         return _templates.TemplateResponse(request, template, context)
@@ -418,6 +448,8 @@ def add_pages(
             )
         chosen = result.request.categories
         partial = set(chosen) != set(_CATEGORY_NAMES)
+        rules = result.scorecard.rules
+        lost = [r for r in rules if r.status == "scored" and r.weight > r.score]
         return render(
             request,
             "result.html",
@@ -427,7 +459,12 @@ def add_pages(
             skipped_reason=_SKIPPED_REASON,
             plan=result.ai_outputs.get(_FIX_PLAN),
             # What fixing a whole rule wins back; the plan is ordered by it.
-            gains={r.rule_id: r.weight - r.score for r in result.scorecard.rules},
+            gains={r.rule_id: r.weight - r.score for r in rules},
+            # The three scored rules that lost the most points, from the same numbers.
+            top_fixes=sorted(lost, key=lambda r: r.score - r.weight)[:3],
+            viewport=_VIEWPORT_NAMES[result.request.viewport],
+            category_findings=Counter(f.rule_id[0] for f in result.findings),
+            page_findings=Counter(f.page_url for f in result.findings),
             # A partial audit names its scope instead of showing a site total.
             scope=", ".join(_CATEGORY_NAMES[c] for c in chosen) if partial else None,
         )
