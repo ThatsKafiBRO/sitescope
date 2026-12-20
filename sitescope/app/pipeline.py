@@ -7,29 +7,44 @@
 | A page is a bot protection page | the audit stops with the explanation |
 | robots.txt forbids every page | the audit stops with the explanation |
 | One rule raises | that rule is marked "error"; the others go on |
+
+Scope narrows collection, because every rule declares the data it needs:
+
+| Category left out | Work skipped |
+|---|---|
+| Accessibility | the axe results |
+| SEO | reading the sitemap and the link check |
+| Performance | the PageSpeed calls |
 """
 
 import logging
 import traceback
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+import uuid
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urljoin
 
 from pydantic import JsonValue
 
 from sitescope.core import crawl
 from sitescope.core.models import (
+    AuditRequest,
     Category,
     CrawlPlan,
+    LinkCheck,
     PageSnapshot,
+    PerfMetrics,
     RuleResult,
     SiteSnapshot,
+    Viewport,
 )
 from sitescope.core.rules import registry
 from sitescope.core.rules.base import Need, Rule, RuleContext
 from sitescope.core.urlguard import normalize
 from sitescope.ports.browser import Browser, BrowserSession
 from sitescope.ports.http import Http
+from sitescope.ports.perflab import PerfLab
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +83,36 @@ class SiteAudit:
 
 
 OnPage = Callable[[PageOutcome], Awaitable[None]]
+# Probes the internal links of the collected pages; wired in the composition root.
+LinkChecker = Callable[[Sequence[PageSnapshot]], Awaitable[list[LinkCheck]]]
+
+ViewportChoice = Literal["mobile", "desktop", "both"]
+
+
+@dataclass(frozen=True)
+class AuditGroup:
+    """The audits one request starts; quotas count the whole group as one audit."""
+
+    id: str | None  # shared by the two linked audits of "both"; None for a single one
+    requests: list[AuditRequest]
+
+
+def linked_audits(
+    url: str, categories: Iterable[Category], viewport: ViewportChoice
+) -> AuditGroup:
+    """One audit per viewport: "both" is two linked audits, each with its own result."""
+    categories = list(categories)
+    if viewport != "both":
+        request = AuditRequest(url=url, categories=categories, viewport=viewport)
+        return AuditGroup(id=None, requests=[request])
+    views: tuple[Viewport, ...] = ("mobile", "desktop")
+    return AuditGroup(
+        id=str(uuid.uuid4()),
+        requests=[
+            AuditRequest(url=url, categories=categories, viewport=view)
+            for view in views
+        ],
+    )
 
 
 async def audit_site(
@@ -80,13 +125,18 @@ async def audit_site(
     max_text_bytes: int,
     params: Mapping[str, Mapping[str, JsonValue]] = _NO_PARAMS,
     on_page: OnPage | None = None,
+    viewport: Viewport = "mobile",
+    perflab: PerfLab | None = None,
+    check_links: LinkChecker | None = None,
 ) -> SiteAudit:
     """Discover the pages, open them one by one and judge each as it arrives.
 
     Page rules run right after their page is collected and ``on_page`` is awaited with
     the outcome; site rules run once after the last page. Only what the rules of the
-    selected categories need is collected. ``max_text_bytes`` bounds robots.txt and each
-    sitemap. ValueError when the address is not plain http(s); AuditFailed as in the
+    selected categories need is collected, as in the module table: ``perflab`` measures
+    the planned pages in the chosen viewport and ``check_links`` probes the internal
+    links only when a selected rule reads them. ``max_text_bytes`` bounds robots.txt and
+    each sitemap. ValueError when the address is not plain http(s); AuditFailed as in the
     module table.
     """
     registry.load_rules()
@@ -105,6 +155,8 @@ async def audit_site(
         else None
     )
 
+    # shortcut: the Browser port takes no viewport, so pages open in the adapter's
+    # default one; pass it down once the port accepts it.
     session = await browser.open_context()
     try:
         start = None
@@ -122,6 +174,13 @@ async def audit_site(
         if note:
             raise AuditFailed(note)
 
+        # shortcut: measured before the pages, not beside them, so the timing rules
+        # score together with their page; run both at once when late results can be
+        # published.
+        pagespeed: dict[str, PerfMetrics] = {}
+        if perflab and Need.PERF in needs:
+            pagespeed = await perflab.measure(plan.pages, viewport)
+
         collected: list[PageSnapshot] = []
         outcomes: list[PageOutcome] = []
         snapshot = SiteSnapshot(site=site, pages=[], sitemap_urls=sitemap_urls)
@@ -135,7 +194,10 @@ async def audit_site(
             else:
                 collected.append(page)
                 snapshot = SiteSnapshot(
-                    site=site, pages=collected, sitemap_urls=sitemap_urls
+                    site=site,
+                    pages=collected,
+                    sitemap_urls=sitemap_urls,
+                    pagespeed=pagespeed,
                 )
                 outcome = PageOutcome(
                     url=url,
@@ -152,6 +214,10 @@ async def audit_site(
 
     if not collected:
         raise AuditFailed(_START_PAGE_FAILED)
+    if check_links and Need.LINKS in needs:
+        snapshot = snapshot.model_copy(
+            update={"link_checks": await check_links(collected)}
+        )
     return SiteAudit(
         plan=plan,
         snapshot=snapshot,
