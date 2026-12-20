@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
 from fastapi import FastAPI, Request
@@ -273,7 +273,7 @@ def test_the_page_catches_up_after_the_connection_drops(
 ) -> None:
     browser.held = PAGES[2]
     first, second = (
-        httpx.post(f"{served}/api/audits", json=REQUEST).json()["id"] for _ in VIEWS
+        httpx2.post(f"{served}/api/audits", json=REQUEST).json()["id"] for _ in VIEWS
     )
     assert browser.reached.wait(WAIT_SECONDS)
 
@@ -298,7 +298,7 @@ def test_the_page_catches_up_after_the_connection_drops(
         browser.release.set()
         # Both audits end while the page cannot hear about it.
         for audit_id in (first, second):
-            httpx.get(f"{served}/api/audits/{audit_id}/events", timeout=WAIT_SECONDS)
+            httpx2.get(f"{served}/api/audits/{audit_id}/events", timeout=WAIT_SECONDS)
         expect(rows).to_have_count(2)
 
         relay.down = False
