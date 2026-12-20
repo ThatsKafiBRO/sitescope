@@ -23,13 +23,19 @@ def test_flawed_site_scorecard_over_plain_http(
     audit = audit_json(fixture_sites["flawed"])
 
     card = audit.scorecard
-    # Accessibility rules read the axe result, which a plain HTTP audit does not have.
+    # A plain HTTP audit has no axe result for the accessibility rules, and neither
+    # a PageSpeed reading nor a resource list for the performance rules.
     assert {r.rule_id for r in card.rules if r.status == "not_applicable"} == {
         "A1",
         "A2",
         "A3",
         "A4",
         "A5",
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5",
     }
     scores = {
         rule.rule_id: (rule.status, rule.score)
