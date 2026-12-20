@@ -211,3 +211,20 @@ def test_without_accounts_only_the_privacy_page_is_added() -> None:
     assert 'href="/login"' not in client.get("/privacy").text
     for path in FORM_PAGES:
         assert client.get(path).status_code in (404, 405)
+
+
+def test_pages_send_the_security_headers_and_carry_no_inline_script() -> None:
+    client = _client(MEMBER)
+
+    headers = client.get("/privacy").headers
+    policy = headers["content-security-policy"]
+    assert "default-src 'self'" in policy and "frame-ancestors 'none'" in policy
+    assert "unsafe-inline" not in policy
+    assert headers["x-frame-options"] == "DENY"
+    assert headers["x-content-type-options"] == "nosniff"
+    assert headers["referrer-policy"] == "same-origin"
+    for path in FORM_PAGES:  # the policy would stop a script written into the page
+        scripts = _tree(client, path).css("script")
+        assert [s.attributes.get("src") for s in scripts] == ["/static/account.js"]
+        assert not scripts[0].text().strip()
+    assert client.get("/static/account.js").status_code == 200
