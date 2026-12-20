@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     anthropic_api_key: SecretStr = SecretStr("")
     pagespeed_api_key: SecretStr = SecretStr("")
+    # The model the provider library's own examples name.
+    # TODO: confirm it is on the project's free tier with the first live run.
+    gemini_model: str = "gemini-3.8-flash"
+    # Not from the architecture document, which gives no limit for an AI call.
+    # TODO: set from the measured duration of live calls.
+    llm_timeout_seconds: int = 60
 
     # Starting values from the architecture document.
     max_pages_anonymous: int = 5

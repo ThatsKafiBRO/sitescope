@@ -15,6 +15,8 @@ from fastapi import FastAPI, HTTPException, Request
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.http.client import HttpxClient
 from sitescope.adapters.http.probes import CertificateCheck, check_links, run_probes
+from sitescope.adapters.llm.gemini import GeminiClient
+from sitescope.adapters.llm.off import OffClient
 from sitescope.adapters.storage import SqlStorage
 from sitescope.app.cache import AuditCache, CacheKey
 from sitescope.app.jobs import Job, JobManager
@@ -44,6 +46,7 @@ from sitescope.core.scoring import build_scorecard
 from sitescope.core.urlguard import normalize
 from sitescope.ports.browser import Browser
 from sitescope.ports.http import Http
+from sitescope.ports.llm import LLMClient
 from sitescope.ports.storage import AccessLevel, Storage, User
 from sitescope.web.api import AuditStatus, add_api
 from sitescope.web.auth import current_user
@@ -374,6 +377,19 @@ def _publish_rules(
         )
 
 
+def build_llm(settings: Settings) -> LLMClient:
+    """The AI client the settings select."""
+    # shortcut: "auto" is Gemini alone and "claude" and "mock" are off here; give
+    # them their own clients once the Claude and fallback adapters exist.
+    if settings.llm in ("gemini", "auto"):
+        return GeminiClient(
+            settings.gemini_api_key.get_secret_value(),
+            settings.gemini_model,
+            settings.llm_timeout_seconds,
+        )
+    return OffClient()
+
+
 async def audit_once(
     request: AuditRequest, max_pages: int, settings: Settings | None = None
 ) -> AuditResult:
@@ -491,6 +507,8 @@ def build_app(
     app = FastAPI(title="SiteScope", lifespan=lifespan)
     app.state.settings = settings
     app.state.events = events
+    # The AI steps are not in the line yet; they take their client from here.
+    app.state.llm = build_llm(settings)
     add_api(app, line, storage, events, admit)
     add_events(app, events)
 
