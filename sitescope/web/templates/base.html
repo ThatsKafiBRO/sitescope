@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SiteScope{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900">
+  <a href="#icerik" class="skip-link">İçeriğe atla</a>
+  <header class="border-b border-slate-300 bg-white">
+    <p class="mx-auto max-w-4xl px-4 py-3 text-lg font-semibold">SiteScope</p>
+  </header>
+  <main id="icerik" tabindex="-1" class="mx-auto max-w-4xl px-4 py-8">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

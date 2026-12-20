@@ -68,6 +68,10 @@ uv run mypy sitescope
 uv run pytest
 ```
 
+- Şablonlarda Tailwind sınıfı değiştiyse derlenmiş stil dosyasını yenile ve commit'e ekle (CDN kullanılmaz):
+  `uv run tailwindcss -i sitescope/web/styles/input.css -o sitescope/web/static/app.css --minify`
+- Sonuç sayfasını örnek sonuçla görmek için: `uv run uvicorn sitescope.web.pages:dev_app --factory --reload`,
+  ardından `http://127.0.0.1:8000/a/ornek`.
 - Kod ekleyen her değişiklik testini aynı PR'da getirir.
 - Testler gerçek sitelere ve ücretli AI servislerine istek atmaz.
 - Mimari bağımlılık kuralı korunur: `core` hiçbir şeyi; `ports` yalnızca `core`'u; `adapters`, `app` ve `web` yalnızca
