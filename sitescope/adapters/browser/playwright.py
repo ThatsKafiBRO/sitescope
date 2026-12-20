@@ -51,6 +51,8 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 # How Chromium names a request the guard cancelled; nothing else here cancels with it.
 _BLOCKED = "net::ERR_BLOCKED_BY_CLIENT"
 _PIPE_BYTES = 65536
+# Characters of the document as the browser holds it; never more than its bytes.
+_HTML_LENGTH = "document.documentElement?.outerHTML.length ?? 0"
 # What a resource keeps of its response headers: caching, compression and its format.
 _RESOURCE_HEADERS = (
     "cache-control",
@@ -144,6 +146,10 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
         writer.close()
 
 
+def _over_size_limit(url: str) -> str:
+    return f"the document of {url} is over the size limit"
+
+
 async def _resources(finished: list[Request]) -> list[Resource]:
     """What each answered request brought: kind, bytes on the wire, kept headers."""
     resources: list[Resource] = []
@@ -178,8 +184,10 @@ class PlaywrightBrowser:
         *,
         allow_private_hosts: bool = False,
         resolve: Resolver = resolve_host,
+        max_html_bytes: int | None = None,
     ) -> None:
         self._timeout = timeout_seconds
+        self._max_html_bytes = max_html_bytes
         self._allow_private_hosts = allow_private_hosts
         self._resolve = resolve
         self._starting = asyncio.Lock()
@@ -248,7 +256,7 @@ class PlaywrightBrowser:
         """Open the page in a tab of its own and collect it.
 
         ValueError when the address guard refuses the address, ConnectionError when no
-        document came, PermissionError when the site answers with a bot protection page
+        document came or it is over the size limit, PermissionError when the site answers with a bot protection page
         (its message is the explanation to show). A page still loading at the time limit is collected as it is and
         its address is added to ``session.partial_urls``. A visit that breaks on the
         network is made once more; one that runs out of time is not.
@@ -423,7 +431,29 @@ class PlaywrightBrowser:
         try:
             # A page that keeps its main thread busy must not hold the audit forever.
             async with asyncio.timeout(self._timeout):
+                if self._max_html_bytes is not None:
+                    # Asked before the document is brought over, in a world of its own:
+                    # the page's scripts cannot change what the answer is read with.
+                    frame = (await devtools.send("Page.getFrameTree"))["frameTree"]
+                    world = await devtools.send(
+                        "Page.createIsolatedWorld", {"frameId": frame["frame"]["id"]}
+                    )
+                    length = await devtools.send(
+                        "Runtime.evaluate",
+                        {
+                            "expression": _HTML_LENGTH,
+                            "contextId": world["executionContextId"],
+                        },
+                    )
+                    if length["result"]["value"] > self._max_html_bytes:
+                        raise ConnectionError(_over_size_limit(url))
                 html = await page.content()
+                # The page may have grown in between, and a character can be many bytes.
+                if (
+                    self._max_html_bytes is not None
+                    and len(html.encode()) > self._max_html_bytes
+                ):
+                    raise ConnectionError(_over_size_limit(url))
                 headers = await response.all_headers()
                 measured = await page.evaluate("window.__sitescopePerf")
         except (TimeoutError, PlaywrightError) as error:

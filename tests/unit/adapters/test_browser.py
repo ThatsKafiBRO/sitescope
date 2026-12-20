@@ -42,6 +42,13 @@ HOME = b"""<!doctype html>
     }
   });
 </script></body></html>"""
+# Small on the wire; grows in the browser. The second one also hides its size from scripts.
+GROWS = b"""<!doctype html><title>Grows</title><h1>Grows</h1>
+<script>document.body.append("x".repeat(200000));</script>"""
+HIDES = GROWS + (
+    b'<script>Object.defineProperty(Element.prototype, "outerHTML", { get: () => "" });'
+    b"</script>"
+)
 SLOW = b'<!doctype html><title>Slow</title><h1>Slow</h1><img src="/hang" alt="">'
 
 
@@ -74,6 +81,10 @@ class ProbeSite:
                     }
                 elif self.path == "/slow":
                     body = SLOW
+                elif self.path == "/grows":
+                    body = GROWS
+                elif self.path == "/hides":
+                    body = HIDES
                 elif self.path == "/hang":
                     site.release.wait(30)
                 elif self.path == "/file":
@@ -239,6 +250,24 @@ async def test_page_that_never_finishes_loading_is_kept_and_marked_partial(
     assert "<h1>Slow</h1>" in page.html
     assert session.partial_urls == [page.url]
     assert done.url not in session.partial_urls
+
+
+@pytest.mark.browser
+async def test_page_over_the_size_limit_gives_no_snapshot(
+    probe_site: ProbeSite,
+) -> None:
+    browser = PlaywrightBrowser(
+        timeout_seconds=10, allow_private_hosts=True, max_html_bytes=100_000
+    )
+    try:
+        small = await snap(browser, probe_site.url + "/")
+        for path in ("/grows", "/hides"):
+            with pytest.raises(ConnectionError, match="size limit"):
+                await snap(browser, probe_site.url + path)
+    finally:
+        await browser.close()
+
+    assert "<h1>Probe</h1>" in small.html
 
 
 @pytest.mark.browser
