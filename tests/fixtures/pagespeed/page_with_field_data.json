@@ -1,0 +1,35 @@
+{
+  "captchaResult": "CAPTCHA_NOT_NEEDED",
+  "kind": "pagespeedonline#result",
+  "id": "https://example.test/urunler",
+  "loadingExperience": {
+    "id": "https://example.test/urunler",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": {"percentile": 2100, "category": "FAST"},
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": {"percentile": 4, "category": "FAST"},
+      "INTERACTION_TO_NEXT_PAINT": {"percentile": 180, "category": "FAST"}
+    },
+    "overall_category": "FAST"
+  },
+  "lighthouseResult": {
+    "requestedUrl": "https://example.test/urunler",
+    "finalUrl": "https://example.test/urunler",
+    "audits": {
+      "largest-contentful-paint": {
+        "id": "largest-contentful-paint",
+        "numericValue": 1800.0,
+        "numericUnit": "millisecond"
+      },
+      "cumulative-layout-shift": {
+        "id": "cumulative-layout-shift",
+        "numericValue": 0.0,
+        "numericUnit": "unitless"
+      },
+      "total-blocking-time": {
+        "id": "total-blocking-time",
+        "numericValue": 40.0,
+        "numericUnit": "millisecond"
+      }
+    }
+  }
+}

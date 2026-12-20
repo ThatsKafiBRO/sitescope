@@ -1,0 +1,26 @@
+{
+  "captchaResult": "CAPTCHA_NOT_NEEDED",
+  "kind": "pagespeedonline#result",
+  "id": "https://example.test/",
+  "lighthouseResult": {
+    "requestedUrl": "https://example.test/",
+    "finalUrl": "https://example.test/",
+    "audits": {
+      "largest-contentful-paint": {
+        "id": "largest-contentful-paint",
+        "numericValue": 2400.0,
+        "numericUnit": "millisecond"
+      },
+      "cumulative-layout-shift": {
+        "id": "cumulative-layout-shift",
+        "numericValue": 0.02,
+        "numericUnit": "unitless"
+      },
+      "total-blocking-time": {
+        "id": "total-blocking-time",
+        "numericValue": 150.0,
+        "numericUnit": "millisecond"
+      }
+    }
+  }
+}
