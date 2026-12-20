@@ -26,6 +26,7 @@ from sitescope.app.jobs import Job, JobManager
 from sitescope.app.pipeline import (
     AuditFailed,
     OnPage,
+    OnRule,
     PageOutcome,
     SiteAudit,
     audit_site,
@@ -35,7 +36,7 @@ from sitescope.app.pipeline import (
 from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
 from sitescope.app.tasks import fix_plan
-from sitescope.app.tasks.page_review import review_page
+from sitescope.app.tasks.page_review import review_pages
 from sitescope.app.tasks.validation import ValidatedClient
 from sitescope.config import Settings
 from sitescope.core.models import (
@@ -62,6 +63,11 @@ from sitescope.web.pages import AuditChoices, AuditForm, add_pages
 # The architecture document names a page size limit without a value.
 # TODO: move to the settings once the limit is decided.
 _MAX_HTML_BYTES = 5_000_000
+# Pages in one content review call: a ten-page audit makes two of them, one for the
+# text alternatives and one for the fix plan, within the 3-4 calls an audit of the
+# architecture document.
+# TODO: move to the settings once the free tier limits are read from AI Studio.
+_CONTENT_REVIEW_GROUP_PAGES = 5
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +104,7 @@ async def _collect(
     llm: LLMClient,
     max_page_text_chars: int,
     on_page: OnPage | None = None,
+    on_rule: OnRule | None = None,
     time_limit_seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     previous: list[str] | None = None,
@@ -112,6 +119,7 @@ async def _collect(
         max_text_bytes=_MAX_HTML_BYTES,
         params=profile.params,
         on_page=on_page,
+        on_rule=on_rule,
         viewport=request.viewport,
         check_links=partial(check_links, http),
         probe=partial(
@@ -121,7 +129,10 @@ async def _collect(
             max_bytes=_MAX_HTML_BYTES,
         ),
         review=partial(
-            review_page, llm, partial(extract_text, max_chars=max_page_text_chars)
+            review_pages,
+            llm,
+            partial(extract_text, max_chars=max_page_text_chars),
+            group_pages=_CONTENT_REVIEW_GROUP_PAGES,
         ),
         time_limit_seconds=time_limit_seconds,
         clock=clock,
@@ -355,6 +366,10 @@ class AuditLine:
             number += 1
             self._publish_page(publish, number, outcome)
 
+        # Site rules as they finish, then the AI rules of each page once answered.
+        async def on_rule(result: RuleResult) -> None:
+            _publish_rules(publish, [result])
+
         audit = await _collect(
             request,
             max_pages,
@@ -365,11 +380,11 @@ class AuditLine:
             llm=llm,
             max_page_text_chars=self.max_page_text_chars,
             on_page=on_page,
+            on_rule=on_rule,
             time_limit_seconds=time_limit,
             clock=self.clock,
             previous=previous,
         )
-        _publish_rules(publish, audit.site_results)
         result, results = _result(request, audit, self.profile)
         # Last, from the final scores: one more call, bounded by the AI timeout.
         result = await fix_plan.add_plan(llm, result, audit.snapshot.pages)
@@ -405,6 +420,7 @@ def _publish_rules(
             "rule",
             {
                 "rule_id": rule.rule_id,
+                "page_url": rule.page_url,  # None for a site rule
                 "status": rule.status,
                 "ratio": rule.ratio,
                 "explanation": rule.explanation,

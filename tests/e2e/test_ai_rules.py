@@ -2,6 +2,7 @@
 E1, E2 and E4; a visitor's audit has no AI and leaves them not applicable."""
 
 import asyncio
+from collections.abc import Sequence
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -72,7 +73,7 @@ def _audit(app: FastAPI) -> AuditResult:
 def test_a_members_audit_scores_the_ai_rules_from_the_recorded_answers() -> None:
     result = _audit(_app(MEMBER))
 
-    assert len(result.plan.pages) == 2  # each page was reviewed
+    assert len(result.plan.pages) == 2  # reviewed together, in one group
     scores = {r.rule_id: (r.status, r.score) for r in result.scorecard.rules}
     for rule_id, weight in AI_RULES.items():
         assert scores[rule_id] == ("scored", weight)
@@ -92,9 +93,9 @@ async def test_no_page_is_sent_to_the_ai_after_the_audit_time_limit() -> None:
     asked: list[str] = []
     ticks = iter(range(100))
 
-    async def review(page: PageSnapshot) -> dict[str, JsonValue]:
-        asked.append(page.url)
-        return {}
+    async def review(pages: Sequence[PageSnapshot]) -> list[dict[str, JsonValue]]:
+        asked.extend(page.url for page in pages)
+        return [{} for _ in pages]
 
     audit = await audit_site(
         "http://good.test",
