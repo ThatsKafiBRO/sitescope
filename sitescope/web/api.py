@@ -59,8 +59,9 @@ class HistoryEntry(Model):
 class Audits(Protocol):
     """What the endpoints need from the audit line; wired in the composition root."""
 
-    async def start(self, request: AuditRequest) -> str:
-        """Put the audit in line and return its new, unguessable id."""
+    async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
+        """Put the audit in line for the account (None: a visitor); return its new,
+        unguessable id."""
         ...
 
     def status(self, audit_id: str) -> AuditStatus | None:
@@ -81,11 +82,11 @@ def add_api(
     admit: Admit | None = None,
 ) -> None:
     """Add the JSON endpoints to the application."""
-    # Audit id -> the account that started it; None for a visitor.
-    # shortcut: lives in this process, because the storage port cannot be asked
-    # for an audit's owner; after a restart older audits are in nobody's history
-    # and nobody can delete them. Move to the storage once the port can list an
-    # account's audits.
+    # Audit id -> the account that started it in this process; None for a visitor.
+    # An account's stored audits are read from the storage, so they stay its own
+    # after a restart; this covers the audits that are not stored yet.
+    # shortcut: after a restart a visitor's audit can no longer be deleted with
+    # its id; ask the storage for an audit's owner if that is ever needed.
     owners: dict[str, str | None] = {}
     # Accounts being deleted: a request that was already let in starts no audit.
     closed: set[str] = set()
@@ -93,6 +94,12 @@ def add_api(
     def active(audit_id: str) -> bool:
         status = audits.status(audit_id)
         return status is not None and status.status in _ACTIVE
+
+    async def audits_of(user: User) -> list[str]:
+        """Every audit of the account: the stored ones, then those still in line."""
+        stored = await storage.audits_of(user.id)
+        waiting = [a for a, o in owners.items() if o == user.id and a not in stored]
+        return stored + waiting
 
     async def remove(audit_id: str) -> None:
         await storage.delete_audit(audit_id)
@@ -126,8 +133,9 @@ def add_api(
             # Not the forwarded headers: a client can write them itself.
             address = http.client.host if http.client else "unknown"
             await admit(user, site.host, address)
-        audit_id = await audits.start(request)
-        owners[audit_id] = user.id if user else None
+        owner = user.id if user else None
+        audit_id = await audits.start(request, owner)
+        owners[audit_id] = owner
         return await view(audit_id)
 
     @app.get("/api/audits/{audit_id}")
@@ -156,8 +164,9 @@ def add_api(
     async def delete_audit(audit_id: str, request: Request) -> Response:
         user = current_user(request)
         # A visitor's audit has no owner: its id is the only key, as for reading.
-        owner = owners.get(audit_id, "")  # "": started before this process, no one's
-        if owner is not None and (user is None or user.id != owner):
+        mine = user is not None and audit_id in await audits_of(user)
+        # A missing entry: started before this process, by an account or no one.
+        if not mine and owners.get(audit_id, "") is not None:
             # Not 403: that would confirm the audit exists.
             raise HTTPException(status_code=404)
         if (await view(audit_id)).status in _ACTIVE:
@@ -175,9 +184,7 @@ def add_api(
         except ValueError:
             raise HTTPException(status_code=404) from None
         entries = []
-        for audit_id, owner in list(owners.items()):
-            if user is None or owner != user.id:
-                continue
+        for audit_id in await storage.audits_of(user.id) if user else []:
             result = await storage.get_audit(audit_id)
             if result is not None and result.site.host == site:
                 card = result.scorecard
@@ -195,12 +202,11 @@ def add_api(
         user = current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail=_SIGN_IN)
-        mine = [audit_id for audit_id, owner in owners.items() if owner == user.id]
-        if any(active(audit_id) for audit_id in mine):
+        if any(active(a) for a, owner in owners.items() if owner == user.id):
             # A running audit would be stored after its account is gone.
             raise HTTPException(status_code=409, detail=_NOT_FINISHED)
         closed.add(user.id)  # before the first await
-        for audit_id in mine:
+        for audit_id in await audits_of(user):
             await remove(audit_id)
         # shortcut: the storage port cannot delete a user, so the row stays with
         # nothing personal in it, and the site names counted for the quota stay

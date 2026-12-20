@@ -11,6 +11,7 @@ class MemoryStorage:
         self._users: dict[str, User] = {}
         self._sessions: dict[str, Session] = {}
         self._audits: dict[str, AuditResult] = {}
+        self._owners: dict[str, str | None] = {}
         self._sites: dict[tuple[str, str], datetime] = {}
 
     async def save_user(self, user: User) -> None:
@@ -35,12 +36,17 @@ class MemoryStorage:
         self, audit_id: str, user_id: str | None, result: AuditResult
     ) -> None:
         self._audits[audit_id] = result
+        self._owners[audit_id] = user_id
 
     async def get_audit(self, audit_id: str) -> AuditResult | None:
         return self._audits.get(audit_id)
 
     async def delete_audit(self, audit_id: str) -> None:
         self._audits.pop(audit_id, None)
+        self._owners.pop(audit_id, None)
+
+    async def audits_of(self, user_id: str) -> list[str]:
+        return [a for a, owner in self._owners.items() if owner == user_id]
 
     async def record_site(self, user_id: str, host: str, at: datetime) -> None:
         key = (user_id, host)

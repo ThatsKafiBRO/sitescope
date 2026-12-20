@@ -125,6 +125,15 @@ class SqlStorage:
             )
             await conn.execute(delete(audits).where(audits.c.id == audit_id))
 
+    async def audits_of(self, user_id: str) -> list[str]:
+        query = (
+            select(audits.c.id)
+            .where(audits.c.user_id == user_id)
+            .order_by(audits.c.finished_at)
+        )
+        async with self.engine.connect() as conn:
+            return list((await conn.execute(query)).scalars())
+
     async def record_site(self, user_id: str, host: str, at: datetime) -> None:
         key = {"user_id": user_id, "host": host}
         where = [user_sites.c.user_id == user_id, user_sites.c.host == host]

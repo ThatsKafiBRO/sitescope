@@ -31,7 +31,7 @@ class InstantAudits:
         self._storage = storage
         self._started: set[str] = set()
 
-    async def start(self, request: AuditRequest) -> str:
+    async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
         audit_id = str(uuid.uuid4())
         self._started.add(audit_id)
         result = AuditResult(
@@ -44,7 +44,7 @@ class InstantAudits:
             findings=[],
             versions={"engine": "1.0.0", "profile": "default"},
         )
-        await self._storage.save_audit(audit_id, None, result)
+        await self._storage.save_audit(audit_id, user_id, result)
         return audit_id
 
     def status(self, audit_id: str) -> AuditStatus | None:

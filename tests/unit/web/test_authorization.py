@@ -45,11 +45,11 @@ class InstantAudits:
         self.running = False
         self._started: set[str] = set()
 
-    async def start(self, request: AuditRequest) -> str:
+    async def start(self, request: AuditRequest, user_id: str | None = None) -> str:
         audit_id = str(uuid.uuid4())
         self._started.add(audit_id)
         if not self.running:
-            await self._storage.save_audit(audit_id, None, _result(request))
+            await self._storage.save_audit(audit_id, user_id, _result(request))
         return audit_id
 
     def status(self, audit_id: str) -> AuditStatus | None:
@@ -223,6 +223,42 @@ def test_deleting_the_account_removes_its_audits_and_ends_its_sessions(
     assert elsewhere.delete("/api/account").status_code == 401
     assert _visitor(app).post("/auth/login", json=account).status_code == 401
     assert asyncio.run(storage.get_user_by_email(OWNER)) is None
+
+
+def _restarted(storage: MemoryStorage, client: TestClient) -> TestClient:
+    """The same storage and session cookie in a new process."""
+    app = FastAPI()
+    add_auth(app, storage)
+    add_api(app, InstantAudits(storage), storage, AuditEvents())
+    again = _visitor(app)
+    again.cookies.update(client.cookies)
+    return again
+
+
+def test_after_a_restart_the_owner_still_reads_the_history_and_deletes_the_audit(
+    owner: TestClient, stranger: TestClient, storage: MemoryStorage
+) -> None:
+    audit_id = _start(owner)
+    later, other = _restarted(storage, owner), _restarted(storage, stranger)
+
+    assert other.get("/api/sites/example.com/history").status_code == 404
+    assert other.delete(f"/api/audits/{audit_id}").status_code == 404
+    assert [e["id"] for e in later.get("/api/sites/example.com/history").json()] == [
+        audit_id
+    ]
+    assert later.delete(f"/api/audits/{audit_id}").status_code == 204
+    assert asyncio.run(storage.get_audit(audit_id)) is None
+
+
+def test_after_a_restart_deleting_the_account_still_removes_its_audits(
+    owner: TestClient, stranger: TestClient, storage: MemoryStorage
+) -> None:
+    audit_id, kept = _start(owner), _start(stranger)
+
+    assert _restarted(storage, owner).delete("/api/account").status_code == 204
+
+    assert asyncio.run(storage.get_audit(audit_id)) is None
+    assert asyncio.run(storage.get_audit(kept)) is not None
 
 
 def test_deleting_the_account_leaves_other_accounts_alone(

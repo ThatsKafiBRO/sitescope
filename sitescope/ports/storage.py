@@ -52,6 +52,10 @@ class Storage(Protocol):
 
     async def delete_audit(self, audit_id: str) -> None: ...
 
+    async def audits_of(self, user_id: str) -> list[str]:
+        """Ids of the stored audits the user started, oldest first."""
+        ...
+
     async def record_site(self, user_id: str, host: str, at: datetime) -> None:
         """Note that the user audited this site at the given time."""
         ...

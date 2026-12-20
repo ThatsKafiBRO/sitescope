@@ -73,6 +73,9 @@ class FakeStorage:
     async def delete_audit(self, audit_id: str) -> None:
         return None
 
+    async def audits_of(self, user_id: str) -> list[str]:
+        return []
+
     async def record_site(self, user_id: str, host: str, at: datetime) -> None:
         return None
 
