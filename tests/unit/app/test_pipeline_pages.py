@@ -1,6 +1,7 @@
 """The audit line over the recorded multipage site: discovery, pages in order, scope."""
 
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -328,3 +329,63 @@ async def test_the_snapshot_says_whether_robots_txt_was_found() -> None:
     ]
 
     assert found == [True, False, None]  # no response: not judged
+
+
+class Nested(Recorded):
+    """A chain of pages, each reachable only from the menu of the one before it."""
+
+    CHAIN: ClassVar[list[str]] = [
+        HOME,
+        f"{BASE}/bir.html",
+        f"{BASE}/iki.html",
+        f"{BASE}/uc.html",
+    ]
+
+    async def snapshot(self, session: BrowserSession, url: str) -> PageSnapshot:
+        recorded = await super().snapshot(session, HOME)
+        self.visited[-1] = url
+        following = self.CHAIN[self.CHAIN.index(url) + 1 :][:1]
+        menu = "".join(f'<a href="{link}">next</a>' for link in following)
+        html = f"<html><body><nav>{menu}</nav></body></html>"
+        return recorded.model_copy(update={"url": url, "html": html})
+
+
+async def test_a_second_level_page_enters_the_plan_when_the_limit_allows() -> None:
+    registry.register(PageRule)
+    browser = Nested()
+
+    audit = await audit_site(
+        HOME,
+        ["A"],
+        browser=browser,
+        http=_http(),
+        max_pages=10,
+        max_text_bytes=MAX_BYTES,
+    )
+
+    assert audit.plan.pages == Nested.CHAIN[:3]  # depth 2: the third level stays out
+    assert browser.visited == Nested.CHAIN[:3]  # one visit each, in order
+    assert [(p.url, p.skipped) for p in audit.pages] == [
+        (url, None) for url in Nested.CHAIN[:3]
+    ]
+
+
+async def test_the_first_level_is_not_opened_early_when_it_fills_the_limit() -> None:
+    registry.register(PageRule)
+    browser = Nested()
+    seen: list[list[str]] = []
+
+    async def on_page(outcome: PageOutcome) -> None:
+        seen.append(list(browser.visited))
+
+    await audit_site(
+        HOME,
+        ["A"],
+        browser=browser,
+        http=_http(),
+        max_pages=2,
+        max_text_bytes=MAX_BYTES,
+        on_page=on_page,
+    )
+
+    assert seen == [Nested.CHAIN[:1], Nested.CHAIN[:2]]
