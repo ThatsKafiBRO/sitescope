@@ -49,7 +49,11 @@ gcloud secrets add-iam-policy-binding SITESCOPE_GEMINI_API_KEY \
   --member="serviceAccount:sitescope-run@$PROJECT_ID.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
 ```
 
-Gizli olmayan tek ayar `SITESCOPE_LLM`'dir (varsayılan `auto`). Öteki ayarlar `.env.example`'daki başlangıç
+Gizli olmayan iki ayar verilir: `SITESCOPE_LLM` (varsayılan `auto`) ve `SITESCOPE_BEHIND_PROXY=true`. İkincisi
+olmadan bütün istekler Cloud Run'ın kendi adresinden gelmiş görünür ve kayıt ile denetim sınırları herkese birden
+uygulanır; ayar açıkken uygulama ziyaretçi adresini `X-Forwarded-For` başlığının son değerinden okur (öncekileri
+istemci kendisi yazabilir, okunmaz). TODO (Y84: yayında, Cloud Run'ın ziyaretçi adresini son değer olarak eklediği
+ve iki ayrı ağdan gelen ziyaretçinin ayrı sayıldığı denenecek). Öteki ayarlar `.env.example`'daki başlangıç
 değerleriyle çalışır; `SITESCOPE_ALLOW_PRIVATE_HOSTS` yayında hiç verilmez.
 
 ## Veritabanı bağlantısı

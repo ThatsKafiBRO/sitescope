@@ -1,6 +1,7 @@
 """Composition root: the only module that chooses and wires adapters."""
 
 import asyncio
+import ipaddress
 import logging
 import time
 import uuid
@@ -12,6 +13,7 @@ from functools import partial
 from importlib.metadata import version
 
 from fastapi import FastAPI, HTTPException, Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sitescope.adapters.browser.playwright import PlaywrightBrowser
 from sitescope.adapters.browser.text_extract import extract_text
@@ -601,6 +603,32 @@ def build_mailer(settings: Settings) -> Mailer | None:
     return ConsoleMailer() if settings.public_url == LOCAL_URL else None
 
 
+def proxied(inner: ASGIApp) -> ASGIApp:
+    """Behind a proxy every connection comes from the proxy; the visitor's address is
+    the last X-Forwarded-For value, the one the proxy appended. The values before it
+    came with the request, so a client can write them and they are not read."""
+
+    # TODO: confirm on Cloud Run that its front end appends the visitor's address
+    # last; a load balancer in front of the service would add one more value.
+    async def addressed(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            forwarded = [
+                value.decode("latin-1")
+                for name, value in scope["headers"]
+                if name == b"x-forwarded-for"
+            ]
+            last = ",".join(forwarded).rpartition(",")[2].strip()
+            try:
+                ipaddress.ip_address(last)
+            except ValueError:
+                pass  # no header, or not an address: the connection's own stays
+            else:
+                scope = {**scope, "client": (last, 0)}
+        await inner(scope, receive, send)
+
+    return addressed
+
+
 def build_app(
     settings: Settings | None = None,
     *,
@@ -771,4 +799,6 @@ def build_app(
         unfinished=unfinished,
         views=views,
     )
+    if settings.behind_proxy:
+        app.add_middleware(proxied)  # last: outermost, before anything reads it
     return app

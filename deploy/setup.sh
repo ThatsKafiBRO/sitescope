@@ -90,7 +90,7 @@ gcloud run deploy "$SERVICE" --source . --region="$REGION" \
   --no-cpu-throttling --timeout="$REQUEST_TIMEOUT_SECONDS" \
   --add-cloudsql-instances="$SQL_CONNECTION" \
   --set-secrets="$secrets" \
-  --set-env-vars="SITESCOPE_LLM=${LLM_MODE}"
+  --set-env-vars="SITESCOPE_LLM=${LLM_MODE},SITESCOPE_BEHIND_PROXY=true"
 
 url="$(gcloud run services describe "$SERVICE" --region="$REGION" --format='value(status.url)')"
 echo "Service address: ${url}"
