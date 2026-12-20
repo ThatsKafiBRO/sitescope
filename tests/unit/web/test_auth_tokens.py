@@ -209,6 +209,20 @@ def test_signed_in_user_can_ask_for_a_new_verification_mail(
     assert _user(storage).email_verified is True
 
 
+def test_verified_user_asking_again_gets_no_second_mail(
+    client: TestClient, mailer: RecordingMailer
+) -> None:
+    token = _registered(client, mailer)
+    client.post("/auth/login", json=ACCOUNT)
+    assert client.post("/auth/verify", json={"token": token}).status_code == 200
+
+    answer = client.post("/auth/verify/send")
+
+    assert answer.status_code == 200
+    assert "zaten doğrulanmış" in answer.json()["detail"]
+    assert len(mailer.sent) == 1
+
+
 def test_visitor_cannot_ask_for_a_verification_mail(
     client: TestClient, mailer: RecordingMailer
 ) -> None:
