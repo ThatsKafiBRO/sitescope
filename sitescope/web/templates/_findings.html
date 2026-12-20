@@ -1,0 +1,19 @@
+{# Finding text comes from audited pages: it is only ever printed escaped, never marked safe. #}
+{% macro finding_list(findings, severity_names) %}
+<ul class="mt-3 space-y-3 border-t border-slate-200 pt-3">
+  {% for finding in findings %}
+  <li>
+    <p><strong>{{ severity_names[finding.severity] }}:</strong> {{ finding.message }}</p>
+    <p class="break-all text-sm text-slate-700">
+      Sayfa: {{ finding.page_url }}
+      {% if finding.selector %}· Seçici: <code>{{ finding.selector }}</code>{% endif %}
+      {% if finding.header %}· Başlık: <code>{{ finding.header }}</code>{% endif %}
+      {% if finding.resource_url %}· Kaynak: {{ finding.resource_url }}{% endif %}
+    </p>
+    {% if finding.snippet %}
+    <pre class="mt-1 overflow-x-auto rounded bg-slate-100 p-2 text-sm"><code>{{ finding.snippet }}</code></pre>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
