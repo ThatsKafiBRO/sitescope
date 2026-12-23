@@ -21,7 +21,7 @@ from sitescope.app.tasks.page_review import review_pages
 from sitescope.config import Settings
 from sitescope.core.models import AuditResult, PageSnapshot
 from sitescope.main import build_app
-from sitescope.ports.llm import LLMTask
+from sitescope.ports.llm import LLMTask, LLMUnavailable
 from sitescope.ports.storage import User
 
 BASE = "http://ten.test"
@@ -228,3 +228,23 @@ async def test_a_site_without_text_alternatives_costs_no_alt_review_call() -> No
 
     assert llm.tasks == ["content_review"]
     assert [answer["alt_review"] for answer in answers] == [{"reviews": []}] * 2
+
+
+class Failing:
+    def __init__(self, **said: str) -> None:
+        self.__dict__.update(said)
+
+    async def run[T: BaseModel](self, task: LLMTask[T]) -> T:
+        raise LLMUnavailable("no answer")
+
+
+async def test_pages_without_an_answer_are_told_why() -> None:
+    pages = _text_pages(2)
+
+    failed = await review_pages(Failing(), EXTRACT, pages, group_pages=5)
+    off = await review_pages(
+        Failing(skip_reason="signed_out"), EXTRACT, pages, group_pages=5
+    )
+
+    assert failed == [{"no_answer": "no_service"}] * 2
+    assert off == [{"no_answer": "signed_out"}] * 2

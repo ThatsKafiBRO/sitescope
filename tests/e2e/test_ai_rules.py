@@ -5,13 +5,16 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from google.genai import errors
 from pydantic import BaseModel, JsonValue
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sitescope.adapters.browser.fake import FakeBrowser
 from sitescope.adapters.http.fake import FakeHttp
+from sitescope.adapters.llm.gemini import Unreachable
 from sitescope.adapters.llm.mock import MockClient
 from sitescope.adapters.storage import MemoryStorage
 from sitescope.app.pipeline import audit_site
@@ -33,6 +36,16 @@ class Broken:
 
     async def run[T: BaseModel](self, task: LLMTask[T]) -> T:
         raise RuntimeError("unexpected")
+
+
+class Down:
+    """A provider that refuses every call, as the adapters report it."""
+
+    async def run[T: BaseModel](self, task: LLMTask[T]) -> T:
+        try:
+            raise errors.ClientError(400, {"error": {"message": "Gizli sayfa metni"}})
+        except errors.ClientError as error:
+            raise Unreachable(f"no answer to {task.name}") from error
 
 
 def _app(user: User | None, llm: LLMClient | None = None) -> FastAPI:
@@ -121,3 +134,28 @@ def test_a_visitors_audit_leaves_the_ai_rules_not_applicable() -> None:
     assert {statuses[rule_id] for rule_id in AI_RULES} == {"not_applicable"}
     # The three weights leave the highest score that can be measured.
     assert with_ai.max_score - without_ai.max_score == sum(AI_RULES.values())
+
+
+def test_a_visitor_is_told_the_ai_rules_run_for_signed_in_users() -> None:
+    result = _audit(_app(None))
+
+    said = {e.explanation for e in result.explanations if e.rule_id in AI_RULES}
+    assert len(said) == 1
+    assert "giriş yapan kullanıcılar" in said.pop()
+
+
+def test_a_member_is_told_when_the_ai_service_did_not_answer(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        result = _audit(_app(MEMBER, Down()))
+
+    said = {e.explanation for e in result.explanations if e.rule_id in AI_RULES}
+    assert len(said) == 1
+    assert "servisi yanıt vermedi" in said.pop()
+    # The log names what failed, never what the provider wrote.
+    assert (
+        "AI task skipped: task=content_review reason=Unreachable "
+        "cause=ClientError code=400"
+    ) in caplog.text
+    assert "Gizli" not in caplog.text

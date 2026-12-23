@@ -99,8 +99,26 @@ def quoted(text: str, quote: JsonValue) -> str | None:
     return cleaned if cleaned and re.search(whole, text) else None
 
 
-def no_answer(rule_id: str, page: PageSnapshot) -> RuleResult:
-    return unmeasured(rule_id, page, "Bu sayfa için AI yanıtı yok; kural uygulanamadı.")
+# Beside a page's answers: why the step that asked the AI got none.
+NO_ANSWER = "no_answer"
+_WHY_NO_ANSWER = {
+    "signed_out": (
+        "Yapay zekâ kuralları giriş yapan kullanıcılar için çalışır; "
+        "bu denetimde uygulanmadı."
+    ),
+    "no_service": (
+        "Yapay zekâ servisi yanıt vermedi; kural bu denetimde uygulanamadı."
+    ),
+}
+
+
+def no_answer(rule_id: str, ctx: RuleContext) -> RuleResult:
+    why = (ctx.ai or {}).get(NO_ANSWER)
+    explanation = _WHY_NO_ANSWER.get(
+        why if isinstance(why, str) else "",
+        "Bu sayfa için AI yanıtı yok; kural uygulanamadı.",
+    )
+    return unmeasured(rule_id, ai_page(ctx), explanation)
 
 
 @register
@@ -115,7 +133,7 @@ class E1:
         page = ai_page(ctx)
         answer = ai_answer(ctx, CONTENT_REVIEW)
         if answer is None:
-            return no_answer(self.id, page)
+            return no_answer(self.id, ctx)
         score = _number(answer, "readability_score")
         full = _number(ctx.params, "ai_score_full")
         zero = _number(ctx.params, "ai_score_zero")

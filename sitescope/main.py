@@ -712,7 +712,9 @@ def build_app(
     def llm_for(user: User | None, model: ModelChoice = "auto") -> LLMClient:
         level = quotas.level(user)
         # No AI without a session, whatever was asked for.
-        return OffClient() if level == "anonymous" else clients[level, model]
+        if level == "anonymous":
+            return OffClient("signed_out")
+        return clients[level, model]
 
     def level_of(user: User | None) -> AccessLevel | None:
         level = quotas.level(user)
