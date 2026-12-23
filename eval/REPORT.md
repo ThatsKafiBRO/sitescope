@@ -101,7 +101,7 @@ TODO (Y73: sonuç dosyalarından yazılacak).
 
 | Model | Kullanım | Ayardaki ad |
 |---|---|---|
-| Gemini (ücretsiz katman) | Varsayılan; giriş yapmış her kullanıcı | `SITESCOPE_GEMINI_MODEL` |
+| Gemini (ücretsiz katman) | Varsayılan; giriş yapmış her kullanıcı | `SITESCOPE_GEMINI_MODEL` (varsayılan `gemini-3.5-flash-lite`, [ADR-0003](../docs/adr/0003-gemini-modeli.md)) |
 | Claude Haiku 5.5 | Yalnızca erişimli hesaplar; seçenek ve kota hatasında yedek | `SITESCOPE_CLAUDE_MODEL` |
 
 - Sonuç dosyasındaki `model` alanı ölçümde kullanılan modelin tam adıdır; uyum oranı o modele ve o talimat sürümüne

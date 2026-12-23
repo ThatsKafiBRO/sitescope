@@ -32,7 +32,7 @@ out of 100 **backed by evidence**, with AI-assisted fix suggestions. It rests on
   closed.
 - **Score card:** total, category and page scores; rule explanations and findings in the category and page details.
 - **AI:** readability (E1), quality of text alternatives (E2), language consistency (E4) and the fix plan.
-  Gemini is the default; Claude Haiku 5.5 is an option and the fallback for accounts with access. The card is still
+  Gemini (`gemini-3.5-flash-lite`, free tier) is the default; Claude Haiku 5.5 is an option and the fallback for accounts with access. The card is still
   produced when the AI is off.
 - **Accounts:** sign-in with e-mail and password, GitHub or Google; e-mail verification and password reset; page and
   site quotas by account.
@@ -126,6 +126,7 @@ Settings are read from the `.env` file (prefixed with `SITESCOPE_`); all of them
 |---|---|---|
 | `SITESCOPE_LLM` | AI provider: `off`, `gemini`, `claude`, `auto` | `off` |
 | `SITESCOPE_GEMINI_API_KEY`, `SITESCOPE_ANTHROPIC_API_KEY` | AI keys | empty |
+| `SITESCOPE_GEMINI_MODEL` | Gemini model; chosen on 23 December 2026 from measured answer times and free-tier limits ([ADR-0003](docs/adr/0003-gemini-modeli.md)) | `gemini-3.5-flash-lite` |
 | `SITESCOPE_PAGESPEED_API_KEY` | PageSpeed key; while empty C1 and C2 are not measured | empty |
 | `SITESCOPE_DATABASE_URL` | Database; PostgreSQL when published | local SQLite file |
 | `SITESCOPE_ALLOWLIST` | E-mail addresses of the accounts with access | empty |

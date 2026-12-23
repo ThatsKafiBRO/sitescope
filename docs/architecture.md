@@ -39,7 +39,7 @@ GitPulse tasarımından değişmeden taşınanlar:
 | İlerleme | Server-Sent Events, aşamalı sonuç |
 | Sonuç saklama | Puanlar sütun, ayrıntılar JSON |
 | Arayüz | Jinja sayfa kabuğu ve JSON uç noktaları |
-| LLM | Gemini ücretsiz katmanı, yedek olarak Claude Haiku 5.5; LLMClient arayüzü arkasında |
+| LLM | Gemini ücretsiz katmanı (gemini-3.5-flash-lite), yedek olarak Claude Haiku 5.5; LLMClient arayüzü arkasında |
 | Kota mantığı | Hesap başına site sayısı; erişimli hesaplarda sınır yok |
 
 ## Sistem görünümü
@@ -432,7 +432,7 @@ Gerçek tarayıcı kararı barındırmayı değiştirir: kurulum Google Cloud Ru
 |---|---|---|
 | Uygulama | Cloud Run: 1 vCPU, 2 GiB bellek, en fazla 1 örnek, işlemcinin sürekli verildiği faturalama modu, istek zaman aşımı 15 dakika | Krediden; kesin tutar kurulumda hesaplanır |
 | Veritabanı | Cloud SQL for PostgreSQL: db-f1-micro, 10 GB SSD | Ayda yaklaşık 9–10 dolar; üç ayda yaklaşık 30 dolar, krediden |
-| LLM | Gemini ücretsiz katmanı; yedek olarak Claude Haiku 5.5 ($0,10 girdi, $0,50 çıktı, 1M token) | Gemini ücretsiz; Claude'a düşen 10 sayfalık denetim yaklaşık 0,01 dolar, 5 dolar ön ödemeyle sınırlı |
+| LLM | Gemini ücretsiz katmanı (gemini-3.5-flash-lite); yedek olarak Claude Haiku 5.5 ($0,10 girdi, $0,50 çıktı, 1M token) | Gemini ücretsiz; Claude'a düşen 10 sayfalık denetim yaklaşık 0,01 dolar, 5 dolar ön ödemeyle sınırlı |
 | Süre ölçümü | PageSpeed servisi | Ücretsiz |
 | E-posta | SMTP üzerinden; başlangıçta bu iş için açılmış bir Gmail hesabı, alan adı alınırsa Resend ya da Brevo |  |
 
@@ -455,7 +455,7 @@ Heroku öğrenci kredisi bu tasarıma yetmez: krediyle alınabilen Basic dyno 0,
 
 ### Model seçimi
 
-İki sağlayıcı adaptörü vardır: varsayılan düzen Gemini'nin ücretsiz katmanını kullanır; Claude Haiku 5.5 yalnızca erişimli hesaplarda, yedek ve seçenek olarak çalışır.
+İki sağlayıcı adaptörü vardır: varsayılan düzen Gemini'nin ücretsiz katmanını, gemini-3.5-flash-lite modeliyle kullanır ([ADR-0003](adr/0003-gemini-modeli.md)); Claude Haiku 5.5 yalnızca erişimli hesaplarda, yedek ve seçenek olarak çalışır.
 
 | Seçenek | Davranış |
 |---|---|
@@ -466,7 +466,7 @@ Heroku öğrenci kredisi bu tasarıma yetmez: krediyle alınabilen Basic dyno 0,
 - Seçim denetim başlatma formundadır. Otomatik ve Gemini giriş yapmış kullanıcılara, Claude yalnızca erişimli hesaplara sunulur; giriş yapmamış kullanıcıda AI yoktur.
 - Kullanılan model sonuçla birlikte kaydedilir. Raporda yazar; farklı modellerle alınan AI puanları trendde işaretlenir.
 - Sayfalar gruplanarak gönderilir. Denetim başına 20 yerine 3–4 çağrı yapılır; ücretsiz kotayı korur.
-- Ücretsiz katmanın sınırları projeye göre değişir. Değerler AI Studio'dan okunup ayar dosyasına yazılır; Google bunları belgelerinde yayınlamıyor.
+- Ücretsiz katmanın sınırları projeye göre değişir. Değerler AI Studio'dan okunup ayar dosyasına yazılır; Google bunları belgelerinde yayınlamıyor. 23 Aralık 2026'da okunan değerler, gemini-3.5-flash-lite için: dakikada 15 istek, dakikada 250.000 token, günde 500 istek.
 - Ücretsiz katmanda gönderilen içerik Google tarafından ürün geliştirmede kullanılabilir. SiteScope yalnızca herkese açık sayfa içeriği gönderdiği için bu kabul edilmiştir.
 
 ### Hız hedefleri
@@ -575,5 +575,5 @@ Denenerek doğrulanacak varsayımlar:
 
 - ☐ Chromium 2 GiB bellekli Cloud Run örneğinde 10 sayfalık denetimi sorunsuz tamamlıyor mu? (Dilim 1)
 - ☐ PageSpeed servisi aynı adrese art arda üç istekte üç ayrı ölçüm yapıyor mu, yoksa aynı sonucu mu döndürüyor? (Dilim 2)
-- ☐ Gemini ücretsiz katmanının projemizdeki gerçek sınırları kaç? (AI Studio'dan okunacak)
+- ☑ Gemini ücretsiz katmanının projemizdeki gerçek sınırları kaç? 23 Aralık 2026'da AI Studio'dan okundu: gemini-3.5-flash-lite için dakikada 15 istek, dakikada 250.000 token, günde 500 istek ([ADR-0003](adr/0003-gemini-modeli.md)).
 - ☐ İşlemcinin sürekli verildiği modun aylık tutarı ne kadar? (kurulumda hesaplanacak)

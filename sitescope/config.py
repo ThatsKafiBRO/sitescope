@@ -25,13 +25,14 @@ class Settings(BaseSettings):
     # Not from the architecture document, which gives no limit for a PageSpeed call.
     # TODO: set from the measured duration of live calls.
     pagespeed_timeout_seconds: int = 60
-    # The model the provider library's own examples name.
-    # TODO: confirm it is on the project's free tier with the first live run.
-    gemini_model: str = "gemini-3.8-flash"
+    # Team decision of 23 December 2026, from two measurements with the project's
+    # free key: the only model that answered in under a second, and the one with
+    # the widest free limits (see docs/adr/0003-gemini-modeli.md).
+    gemini_model: str = "gemini-3.5-flash-lite"
     # Claude Haiku 5.5: the paid fallback and option of accounts with access.
     claude_model: str = "claude-haiku-5-5"
     # Not from the architecture document, which gives no limit for an AI call.
-    # TODO: set from the measured duration of live calls.
+    # The longest of the live calls measured on 23 December 2026 took 6.4 s.
     llm_timeout_seconds: int = 60
 
     # Characters of one page's main text the AI is sent. The architecture document
