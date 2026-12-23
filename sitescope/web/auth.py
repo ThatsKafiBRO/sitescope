@@ -43,8 +43,9 @@ SESSION_COOKIE = "sitescope_session"
 OAUTH_STATE_COOKIE = "__Host-sitescope_oauth_state"
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-# The requests that start an audit: the home page form and the API.
-_AUDIT_STARTS = {"/", "/api/audits"}
+# The request that starts an audit. The home page form starts through the same
+# code and is refused there by the quota check, so its page can word the refusal.
+_AUDIT_STARTS = {"/api/audits"}
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 # Bounds the work one request can ask of the hasher.
 _MAX_PASSWORD_LENGTH = 1024

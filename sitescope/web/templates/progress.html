@@ -60,5 +60,13 @@
     <td class="tabular-nums"></td>
   </tr>
 </template>
+{# A rule row: its outcome is one word and never breaks, the explanation keeps a readable width and the table scrolls. #}
+<template id="kural-satiri">
+  <tr class="live-row">
+    <th scope="row" class="tabular-nums"></th>
+    <td class="whitespace-nowrap"></td>
+    <td class="min-w-56"></td>
+  </tr>
+</template>
 <script src="{{ url_for('static', path='progress.js') }}" defer></script>
 {% endblock %}

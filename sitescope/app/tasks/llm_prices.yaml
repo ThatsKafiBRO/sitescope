@@ -1,7 +1,10 @@
 # USD per million tokens, keyed by the model name the provider adapter reports.
 # Source: the architecture document (provider pages, read on 29 November 2026).
 # A model that is not listed here leaves the cost of its audit unknown.
-# TODO: add the Gemini free-tier model (price 0) once its adapter fixes the model name.
+# The Gemini default runs on the free tier, which charges nothing per call.
+gemini-3.5-flash-lite:
+  input: 0
+  output: 0
 claude-haiku-5-5:
   input: 0.10
   output: 0.50

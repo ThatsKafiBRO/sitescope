@@ -41,7 +41,7 @@ Ekibin kararı (4 Aralık 2026). "Kesin" mimari belgeden ya da ekip kararından 
 
 | Araç | Ne için | Karar |
 |---|---|---|
-| Gemini API (ücretsiz katman) | Standart üyelerde içerik kuralları ve düzeltme planı | Kesin |
+| Gemini API (ücretsiz katman, gemini-3.5-flash-lite) | Standart üyelerde içerik kuralları ve düzeltme planı | Kesin |
 | Claude API (Haiku 5.5) | Erişimli hesaplarda seçenek ve yedek | Kesin |
 | Sağlayıcıların resmi Python kütüphaneleri | İki adaptörün API çağrıları | Öneri |
 

@@ -16,7 +16,7 @@ from rule_pages import (
 
 from sitescope.core.rules import registry
 from sitescope.core.rules.base import Need
-from sitescope.core.rules.e1 import E1, visible_text
+from sitescope.core.rules.e1 import E1, NO_ANSWER, visible_text
 
 
 def _review(score: int, sentences: list[str] | None = None) -> dict[str, JsonValue]:
@@ -121,3 +121,20 @@ async def test_an_ai_rule_run_without_a_page_is_refused(rule_id: str) -> None:
 
     with pytest.raises(ValueError, match="need a page"):
         await evaluate_site(rule, [])
+
+
+@pytest.mark.parametrize(
+    ("why", "said"),
+    [
+        ("signed_out", "giriş yapan kullanıcılar"),
+        ("no_service", "servisi yanıt vermedi"),
+        ("off", "AI yanıtı yok"),
+    ],
+)
+async def test_the_explanation_says_why_there_is_no_ai_answer(
+    why: str, said: str
+) -> None:
+    result = await evaluate_page(E1(), "<p>Kısa bir metin.</p>", None, {NO_ANSWER: why})
+
+    assert result.status == "not_applicable"
+    assert said in result.explanation

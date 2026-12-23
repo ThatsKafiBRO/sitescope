@@ -11,6 +11,7 @@
   };
   const RULE_STATUS = { not_applicable: "Uygulanamaz", error: "Hata" };
   const row = document.getElementById("satir");
+  const ruleRow = document.getElementById("kural-satiri");
 
   // Turkish decimal comma, one decimal at most.
   const number = (value) => String(Math.round(value * 10) / 10).replace(".", ",");
@@ -41,10 +42,10 @@
     };
 
     // Page text is untrusted: cells are filled as text, never as markup.
-    function put(body, key, cells, state) {
+    function put(body, key, cells, state, template = row) {
       const line =
         body.querySelector(`[data-key="${CSS.escape(key)}"]`) ||
-        body.appendChild(row.content.firstElementChild.cloneNode(true));
+        body.appendChild(template.content.firstElementChild.cloneNode(true));
       line.dataset.key = key;
       if (state) line.dataset.state = state;
       cells.forEach((text, index) => {
@@ -106,7 +107,7 @@
           data.status === "scored"
             ? `%${Math.round(data.ratio * 100)}`
             : RULE_STATUS[data.status] || data.status;
-        put(panel.querySelector("[data-rules]"), data.rule_id, [data.rule_id, outcome, data.explanation]);
+        put(panel.querySelector("[data-rules]"), data.rule_id, [data.rule_id, outcome, data.explanation], "", ruleRow);
       });
       on("done", () => {
         stream.close();

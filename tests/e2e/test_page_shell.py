@@ -3,6 +3,7 @@ no style attribute, no script written into the page, nothing from another addres
 
 import asyncio
 import threading
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -238,3 +239,12 @@ def test_comparison_page_follows_the_content_policy() -> None:
         assert row.css_first("td .badge") is not None
     assert tree.css_first("main tbody svg rect[width$='%']") is not None
     assert tree.css_first("main a[download]") is not None
+
+
+def test_the_footer_shows_the_version_of_the_installed_package() -> None:
+    with _client() as client:
+        footer = HTMLParser(client.get("/").text).css_first("footer")
+
+    assert footer is not None
+    assert f"SiteScope v{version('sitescope')}" in footer.text()
+    assert version("sitescope") == "1.0.0"

@@ -75,13 +75,13 @@ class E2:
         page = ai_page(ctx)
         answer = ai_answer(ctx, ALT_REVIEW)
         if answer is None:
-            return no_answer(self.id, page)
+            return no_answer(self.id, ctx)
         images = described_images(page.html)
         reviews = answer_items(answer, "reviews")
         indexes = [review.get("index") for review in reviews]
         # Exactly one verdict for each image, or the answer does not describe the page.
         if any(indexes.count(index) != 1 for index in range(len(images))):
-            return no_answer(self.id, page)
+            return no_answer(self.id, ctx)
         findings = []
         for index, image in enumerate(images):
             verdict = reviews[indexes.index(index)]

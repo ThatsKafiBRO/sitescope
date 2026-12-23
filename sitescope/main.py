@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
+from functools import cache, partial
 from importlib.metadata import version
 
 from fastapi import FastAPI, HTTPException, Request
@@ -44,6 +44,7 @@ from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
 from sitescope.app.tasks import fix_plan
 from sitescope.app.tasks.page_review import review_pages
+from sitescope.app.tasks.quota import GeminiLimits, QuotaExhausted, QuotaTrackedClient
 from sitescope.app.tasks.validation import ValidatedClient
 from sitescope.config import LOCAL_URL, Settings
 from sitescope.core.models import (
@@ -66,7 +67,7 @@ from sitescope.ports.llm import LLMClient
 from sitescope.ports.mailer import Mailer
 from sitescope.ports.perflab import PerfLab
 from sitescope.ports.storage import AccessLevel, Storage, User
-from sitescope.web.api import AuditStatus, ModelChoice, Reports, add_api
+from sitescope.web.api import AuditStart, AuditStatus, ModelChoice, Reports, add_api
 from sitescope.web.auth import OAuthApp, add_auth, current_user
 from sitescope.web.events import AuditEvents, add_events
 from sitescope.web.pages import AccountPages, AuditChoices, AuditForm, add_pages
@@ -245,13 +246,13 @@ class AuditLine:
     # The timing service; without it the timing rules stay unmeasured.
     perflab: PerfLab | None = None
     # The AI client of an account (None: a visitor); without it no audit has AI.
-    # shortcut: the result cache does not tell an audit with AI from one without, so
-    # within the hour either may answer the other; add the client to the cache key
-    # when the AI step gets its own place in the line.
     # The second argument is the model the audit asked for.
     llm_for: Callable[[User | None, ModelChoice], LLMClient] = lambda user, model: (
         OffClient()
     )
+    # The models that may answer that client's calls, "" without AI: the result
+    # cache keeps an audit with AI apart from one without, and model from model.
+    ai_for: Callable[[User | None, ModelChoice], str] = lambda user, model: ""
     jobs: JobManager = field(default_factory=JobManager)
     # Groups whose first audit noted the crawl; the second one is the same crawl.
     _crawling: set[str] = field(default_factory=set)
@@ -302,6 +303,7 @@ class AuditLine:
                 pages,
                 time_limit,
                 self.llm_for(user, model),
+                self.ai_for(user, model),
             ),
             pages=pages,
         )
@@ -312,12 +314,13 @@ class AuditLine:
         url: str,
         categories: list[Category],
         user_id: str | None = None,
+        max_pages: int | None = None,
         *,
         model: ModelChoice = "auto",
     ) -> list[str]:
         group = linked_audits(url, categories, "both")
         return [
-            await self.start(request, user_id, model=model)
+            await self.start(request, user_id, max_pages, model=model)
             for request in group.requests
         ]
 
@@ -359,6 +362,7 @@ class AuditLine:
         max_pages: int,
         time_limit: float | None,
         llm: LLMClient,
+        ai: str = "",
     ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
@@ -370,7 +374,7 @@ class AuditLine:
             # A list kept for another start address of the site is not this audit's.
             previous = kept if kept and kept[0] == asked.start_url else None
             result = await self._audit(
-                request, publish, max_pages, time_limit, llm, previous
+                request, publish, max_pages, time_limit, llm, previous, ai
             )
             publish("step", {"step": "save"})
             await self.storage.save_audit(audit_id, user_id, result)
@@ -396,6 +400,7 @@ class AuditLine:
         time_limit: float | None,
         llm: LLMClient,
         previous: list[str] | None = None,
+        ai: str = "",
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
         # The two linked audits of both views are one crawl; the line runs them in
@@ -412,6 +417,7 @@ class AuditLine:
             viewport=request.viewport,
             profile=versions["profile"],
             engine=versions["engine"],
+            ai=ai,
         )
         group = request.group_id
         if group in self._crawling:
@@ -475,7 +481,7 @@ class AuditLine:
             audit.pages,
             audit.site_results,
         )
-        self._cache.put(result, results)
+        self._cache.put(result, results, ai)
         return result
 
     def _publish_page(
@@ -510,11 +516,32 @@ def _publish_rules(
         )
 
 
+def build_gemini(settings: Settings) -> QuotaTrackedClient:
+    """The Gemini client behind the free tier limits of the settings."""
+    return QuotaTrackedClient(
+        GeminiClient(
+            settings.gemini_api_key.get_secret_value(),
+            settings.gemini_model,
+            settings.llm_timeout_seconds,
+        ),
+        GeminiLimits(
+            requests_per_minute=settings.gemini_requests_per_minute,
+            tokens_per_minute=settings.gemini_tokens_per_minute,
+            requests_per_day=settings.gemini_requests_per_day,
+        ),
+    )
+
+
 def build_llm(
-    settings: Settings, *, privileged: bool = False, choice: ModelChoice = "auto"
+    settings: Settings,
+    *,
+    privileged: bool = False,
+    choice: ModelChoice = "auto",
+    gemini: Callable[[], LLMClient] | None = None,
 ) -> LLMClient:
     """The AI client the settings select, or the one an audit chose in their place;
-    Claude only for an account with access."""
+    Claude only for an account with access. ``gemini`` hands over a Gemini client
+    that other clients share, so the one key's quota is counted once."""
     # shortcut: "mock" is off here; give it its client once the recordings are wired.
     if settings.llm == "off" or settings.llm == "mock":
         return OffClient()
@@ -522,14 +549,13 @@ def build_llm(
     client = select_client(
         settings.llm if choice == "auto" else choice,
         privileged=privileged and bool(anthropic_key),  # no key, no Claude
-        gemini=lambda: GeminiClient(
-            settings.gemini_api_key.get_secret_value(),
-            settings.gemini_model,
-            settings.llm_timeout_seconds,
-        ),
+        gemini=gemini or partial(build_gemini, settings),
         claude=lambda: ClaudeClient(
             anthropic_key, settings.claude_model, settings.llm_timeout_seconds
         ),
+        # The tracked client raises its own error for the provider's and for a
+        # limit it refused itself.
+        quota_errors=(QuotaExhausted,),
     )
     # Every call to a model goes out marked as untrusted and comes back validated.
     return client if isinstance(client, OffClient) else ValidatedClient(client)
@@ -702,9 +728,15 @@ def build_app(
     )
     # A client given by a test stands in for the model at both account levels.
     choices: tuple[ModelChoice, ...] = ("auto", "gemini", "claude")
+    shared_gemini = cache(partial(build_gemini, settings))
     clients: dict[tuple[str, ModelChoice], LLMClient] = {
         (level, choice): llm
-        or build_llm(settings, privileged=level == "privileged", choice=choice)
+        or build_llm(
+            settings,
+            privileged=level == "privileged",
+            choice=choice,
+            gemini=shared_gemini,
+        )
         for level in ("standard", "privileged")
         for choice in choices
     }
@@ -712,7 +744,20 @@ def build_app(
     def llm_for(user: User | None, model: ModelChoice = "auto") -> LLMClient:
         level = quotas.level(user)
         # No AI without a session, whatever was asked for.
-        return OffClient() if level == "anonymous" else clients[level, model]
+        if level == "anonymous":
+            return OffClient("signed_out")
+        return clients[level, model]
+
+    def ai_for(user: User | None, model: ModelChoice = "auto") -> str:
+        if isinstance(llm_for(user, model), OffClient):
+            return ""
+        # A client given by a test is named like the model it stands in for.
+        picked = settings.llm if model == "auto" else model
+        if picked == "gemini" or quotas.level(user) != "privileged":
+            return settings.gemini_model
+        if picked == "claude":
+            return settings.claude_model
+        return f"{settings.gemini_model}+{settings.claude_model}"
 
     def level_of(user: User | None) -> AccessLevel | None:
         level = quotas.level(user)
@@ -737,6 +782,7 @@ def build_app(
         ),
         limits=partial(audit_limits, settings, quotas),
         llm_for=llm_for,
+        ai_for=ai_for,
     )
 
     async def admit(user: User | None, host: str, ip: str) -> None:
@@ -769,27 +815,20 @@ def build_app(
     views = add_api(app, line, storage, events, admit, level_of, reports)
     add_events(app, events)
 
-    async def start_from_form(choices: AuditChoices, request: Request) -> str:
-        if choices.viewport == "both":
-            # The line runs one view for each audit; the form offers both to members only.
-            raise HTTPException(
-                status_code=422, detail="İki görünüm birden henüz başlatılamıyor."
-            )
-        user = current_user(request)
-        address = request.client.host if request.client else "unknown"
-        await admit(user, normalize(choices.url).host, address)
-        # shortcut: the endpoints do not learn who started an audit here, so a visitor
-        # cannot delete it with its id; share their start once sign-in is wired.
-        return await line.start(
-            AuditRequest(
+    async def start_from_form(choices: AuditChoices, request: Request) -> list[str]:
+        # The endpoint's own start: the same checks, quota and ownership, and both
+        # views as its two linked audits.
+        started = await views.start(
+            AuditStart(
                 url=choices.url,
                 categories=choices.categories,
                 viewport=choices.viewport,
+                model=choices.model,
             ),
-            user.id if user else None,
+            request,
             choices.pages,
-            model=choices.model,  # the form refused a choice the account lacks
         )
+        return [started.id, *started.linked]
 
     def account_level(request: Request) -> AccessLevel | None:
         return level_of(current_user(request))

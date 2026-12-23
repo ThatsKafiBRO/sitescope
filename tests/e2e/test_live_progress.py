@@ -319,3 +319,31 @@ def test_the_page_catches_up_after_the_connection_drops(
             )
         chromium.close()
     relay.close()
+
+
+@pytest.mark.browser
+def test_a_rule_outcome_stays_on_one_line_on_a_narrow_screen(served: str) -> None:
+    # A visitor has no AI, so the AI rules of the content category are not applicable.
+    asked = {**REQUEST, "categories": ["E"]}
+    audit_id = httpx2.post(f"{served}/api/audits", json=asked).json()["id"]
+    httpx2.get(f"{served}/api/audits/{audit_id}/events", timeout=WAIT_SECONDS)
+
+    with sync_playwright() as playwright:
+        chromium = playwright.chromium.launch()
+        page = chromium.new_context(viewport={"width": 320, "height": 640}).new_page()
+        page.goto(f"{served}/ilerleme?ids={audit_id}")
+        outcome = page.locator("[data-rules] tr > :nth-child(2)").filter(
+            has_text="Uygulanamaz"
+        )
+        expect(outcome.first).to_be_visible()
+        # The lines the word is drawn on: one box for each.
+        lines = outcome.first.evaluate(
+            """cell => {
+                const range = document.createRange();
+                range.selectNodeContents(cell);
+                return new Set([...range.getClientRects()].map(box => box.top)).size;
+            }"""
+        )
+        chromium.close()
+
+    assert lines == 1

@@ -49,8 +49,9 @@ def _anonymous(request: Request) -> AccessLevel | None:
 class AuditForm:
     """What the home page form needs; wired in the composition root."""
 
-    # Returns the new audit's id; the request tells who asks, for the quota.
-    start: Callable[[AuditChoices, Request], Awaitable[str]]
+    # Returns the new audit's id, or the two ids of both views, mobile first; the
+    # request tells who asks, for the quota. A refusal is an HTTPException.
+    start: Callable[[AuditChoices, Request], Awaitable[list[str]]]
     max_pages_anonymous: int
     max_pages_member: int
     allow_private_hosts: bool = False
@@ -235,6 +236,7 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
         request: Request,
         values: dict[str, object] | None = None,
         errors: dict[str, str] | None = None,
+        status_code: int = 422,
     ) -> HTMLResponse:
         level = form.account_level(request)
         limit = form.page_limit(level)
@@ -258,7 +260,7 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
             "total_weight": TOTAL_WEIGHT,
         }
         return _templates.TemplateResponse(
-            request, "form.html", context, status_code=422 if errors else 200
+            request, "form.html", context, status_code=status_code if errors else 200
         )
 
     @app.get("/", response_class=HTMLResponse)
@@ -308,8 +310,13 @@ def _add_form(app: FastAPI, form: AuditForm) -> None:
         if errors:
             return show(request, values, errors)
         choices = AuditChoices.model_validate({**values, "pages": pages})
-        audit_id = await form.start(choices, request)
-        return RedirectResponse(f"/a/{audit_id}", status_code=303)
+        try:
+            ids = await form.start(choices, request)
+        except HTTPException as error:
+            # A refused start (quota, unverified address) is read on the form page.
+            return show(request, values, {"form": str(error.detail)}, error.status_code)
+        pair = f"?linked={ids[1]}" if len(ids) > 1 else ""
+        return RedirectResponse(f"/a/{ids[0]}{pair}", status_code=303)
 
 
 def _charts(history: SiteHistory) -> list[dict[str, object]]:
@@ -447,11 +454,31 @@ def add_pages(
         }
         return _templates.TemplateResponse(request, template, context)
 
+    def known(audit_id: str, result: AuditResult | None) -> bool:
+        return result is not None or (unfinished is not None and unfinished(audit_id))
+
     @app.get("/a/{audit_id}", response_class=HTMLResponse)
-    async def result_page(request: Request, audit_id: str) -> HTMLResponse:
+    async def result_page(
+        request: Request, audit_id: str, linked: str | None = None
+    ) -> HTMLResponse:
         result = await load_result(audit_id)
+        if linked is not None:
+            # The two audits of both views, side by side while they run and after.
+            # shortcut: the titles follow the order the form starts them in, mobile
+            # first; read each audit's view once an unfinished audit can tell it.
+            if not known(audit_id, result) or not known(
+                linked, await load_result(linked)
+            ):
+                raise HTTPException(status_code=404)
+            audits = [
+                {"id": audit_id, "title": _VIEWPORT_NAMES["mobile"]},
+                {"id": linked, "title": _VIEWPORT_NAMES["desktop"]},
+            ]
+            return _templates.TemplateResponse(
+                request, "progress.html", {"audits": audits}
+            )
         if result is None:
-            if unfinished is None or not unfinished(audit_id):
+            if not known(audit_id, result):
                 raise HTTPException(status_code=404)
             audits = [{"id": audit_id, "title": "Denetim"}]
             return _templates.TemplateResponse(

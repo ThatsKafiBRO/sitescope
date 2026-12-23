@@ -1,7 +1,7 @@
 # Katkı rehberi
 
 SiteScope'a katkı kuralları. Tasarım için [docs/architecture.md](docs/architecture.md), kurulum için
-[README.md](README.md#kurulum).
+[README.md](README.md#installation).
 
 ## Akış
 

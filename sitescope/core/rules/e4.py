@@ -40,7 +40,7 @@ class E4:
         text = visible_text(page.html)
         words = len(text.split())
         if answer is None or words == 0:
-            return no_answer(self.id, page)
+            return no_answer(self.id, ctx)
         findings: list[Finding] = []
         for item in answer_items(answer, "language_issues"):
             mistake = quoted(text, item.get("text"))
