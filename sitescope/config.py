@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     # Not from the architecture document, which gives no limit for an AI call.
     # The longest of the live calls measured on 23 December 2026 took 6.4 s.
     llm_timeout_seconds: int = 60
+    # Free tier limits of the default Gemini model, read from AI Studio on
+    # 23 December 2026. A call past one of them is refused before it is sent.
+    # Set them again for another model or project.
+    gemini_requests_per_minute: int = 15
+    gemini_tokens_per_minute: int = 250_000
+    gemini_requests_per_day: int = 500
 
     # Characters of one page's main text the AI is sent. The architecture document
     # names the limit without a value; this one is a placeholder, not a measurement.

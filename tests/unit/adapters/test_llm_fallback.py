@@ -18,7 +18,7 @@ from sitescope.adapters.llm.fallback import FallbackClient, select_client
 from sitescope.adapters.llm.gemini import InvalidOutput, QuotaExceeded, Unreachable
 from sitescope.adapters.llm.off import OffClient
 from sitescope.config import Settings
-from sitescope.ports.llm import LLMClient, LLMTask
+from sitescope.ports.llm import LLMClient, LLMTask, LLMUnavailable
 
 
 class Review(BaseModel):
@@ -164,6 +164,21 @@ async def test_quota_error_sends_the_same_request_to_the_fallback() -> None:
     assert gemini.tasks == [TASK]
     assert haiku.tasks == [TASK]
     assert client.last_usage == ("model-7", 1, 1)  # the model that answered
+
+
+async def test_a_wrapper_names_its_own_quota_error_for_the_switch() -> None:
+    class Refused(LLMUnavailable):
+        """What a quota counter around the first client raises."""
+
+    haiku = Stub(7)
+    client = FallbackClient(Stub(Refused("spent")), haiku, quota_errors=(Refused,))
+
+    assert await client.run(TASK) == Review(score=7)
+
+    with pytest.raises(QuotaExceeded):  # no longer the error that switches
+        await FallbackClient(
+            Stub(QuotaExceeded("spent")), haiku, quota_errors=(Refused,)
+        ).run(TASK)
 
 
 async def test_fallback_is_not_called_while_the_first_client_answers() -> None:

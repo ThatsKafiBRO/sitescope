@@ -106,6 +106,7 @@ _WHY_NO_ANSWER = {
         "Yapay zekâ kuralları giriş yapan kullanıcılar için çalışır; "
         "bu denetimde uygulanmadı."
     ),
+    "quota": "Gemini'nin ücretsiz kotası doldu; kural bu denetimde uygulanamadı.",
     "no_service": (
         "Yapay zekâ servisi yanıt vermedi; kural bu denetimde uygulanamadı."
     ),

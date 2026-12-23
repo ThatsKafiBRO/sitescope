@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
+from functools import cache, partial
 from importlib.metadata import version
 
 from fastapi import FastAPI, HTTPException, Request
@@ -44,6 +44,7 @@ from sitescope.app.quotas import QuotaExceeded, QuotaLimits, Quotas
 from sitescope.app.rate_limit import SiteRateLimit, cached_or_crawl
 from sitescope.app.tasks import fix_plan
 from sitescope.app.tasks.page_review import review_pages
+from sitescope.app.tasks.quota import GeminiLimits, QuotaExhausted, QuotaTrackedClient
 from sitescope.app.tasks.validation import ValidatedClient
 from sitescope.config import LOCAL_URL, Settings
 from sitescope.core.models import (
@@ -511,11 +512,32 @@ def _publish_rules(
         )
 
 
+def build_gemini(settings: Settings) -> QuotaTrackedClient:
+    """The Gemini client behind the free tier limits of the settings."""
+    return QuotaTrackedClient(
+        GeminiClient(
+            settings.gemini_api_key.get_secret_value(),
+            settings.gemini_model,
+            settings.llm_timeout_seconds,
+        ),
+        GeminiLimits(
+            requests_per_minute=settings.gemini_requests_per_minute,
+            tokens_per_minute=settings.gemini_tokens_per_minute,
+            requests_per_day=settings.gemini_requests_per_day,
+        ),
+    )
+
+
 def build_llm(
-    settings: Settings, *, privileged: bool = False, choice: ModelChoice = "auto"
+    settings: Settings,
+    *,
+    privileged: bool = False,
+    choice: ModelChoice = "auto",
+    gemini: Callable[[], LLMClient] | None = None,
 ) -> LLMClient:
     """The AI client the settings select, or the one an audit chose in their place;
-    Claude only for an account with access."""
+    Claude only for an account with access. ``gemini`` hands over a Gemini client
+    that other clients share, so the one key's quota is counted once."""
     # shortcut: "mock" is off here; give it its client once the recordings are wired.
     if settings.llm == "off" or settings.llm == "mock":
         return OffClient()
@@ -523,14 +545,13 @@ def build_llm(
     client = select_client(
         settings.llm if choice == "auto" else choice,
         privileged=privileged and bool(anthropic_key),  # no key, no Claude
-        gemini=lambda: GeminiClient(
-            settings.gemini_api_key.get_secret_value(),
-            settings.gemini_model,
-            settings.llm_timeout_seconds,
-        ),
+        gemini=gemini or partial(build_gemini, settings),
         claude=lambda: ClaudeClient(
             anthropic_key, settings.claude_model, settings.llm_timeout_seconds
         ),
+        # The tracked client raises its own error for the provider's and for a
+        # limit it refused itself.
+        quota_errors=(QuotaExhausted,),
     )
     # Every call to a model goes out marked as untrusted and comes back validated.
     return client if isinstance(client, OffClient) else ValidatedClient(client)
@@ -703,9 +724,15 @@ def build_app(
     )
     # A client given by a test stands in for the model at both account levels.
     choices: tuple[ModelChoice, ...] = ("auto", "gemini", "claude")
+    shared_gemini = cache(partial(build_gemini, settings))
     clients: dict[tuple[str, ModelChoice], LLMClient] = {
         (level, choice): llm
-        or build_llm(settings, privileged=level == "privileged", choice=choice)
+        or build_llm(
+            settings,
+            privileged=level == "privileged",
+            choice=choice,
+            gemini=shared_gemini,
+        )
         for level in ("standard", "privileged")
         for choice in choices
     }

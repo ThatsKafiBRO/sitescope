@@ -17,15 +17,24 @@ from pydantic import BaseModel
 
 from sitescope.adapters.llm.gemini import QuotaExceeded
 from sitescope.adapters.llm.off import OffClient
-from sitescope.ports.llm import LLMClient, LLMTask
+from sitescope.ports.llm import LLMClient, LLMTask, LLMUnavailable
 
 ModelChoice = Literal["auto", "gemini", "claude"]
 
 
 class FallbackClient:
-    def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
+    def __init__(
+        self,
+        primary: LLMClient,
+        fallback: LLMClient,
+        *,
+        quota_errors: tuple[type[LLMUnavailable], ...] = (QuotaExceeded,),
+    ) -> None:
+        """``quota_errors``: what the primary client raises when its quota is out;
+        a wrapper around the adapter may raise its own."""
         self._primary = primary
         self._fallback = fallback
+        self._quota_errors = quota_errors
         self._answered = primary
 
     @property
@@ -34,12 +43,10 @@ class FallbackClient:
         return getattr(self._answered, "last_usage", None)
 
     async def run[T: BaseModel](self, task: LLMTask[T]) -> T:
-        # shortcut: only the adapter's QuotaExceeded switches over; a wrapper that
-        # raises its own quota error around the primary client needs handling here.
         try:
             answer = await self._primary.run(task)
             self._answered = self._primary
-        except QuotaExceeded:
+        except self._quota_errors:
             answer = await self._fallback.run(task)
             self._answered = self._fallback
         return answer
@@ -51,10 +58,15 @@ def select_client(
     privileged: bool,
     gemini: Callable[[], LLMClient],
     claude: Callable[[], LLMClient],
+    quota_errors: tuple[type[LLMUnavailable], ...] = (QuotaExceeded,),
 ) -> LLMClient:
     """The client of the table above; a provider's client is built only if used."""
     if choice == "gemini" or (choice == "auto" and not privileged):
         return gemini()
     if not privileged:
         return OffClient()
-    return claude() if choice == "claude" else FallbackClient(gemini(), claude())
+    return (
+        claude()
+        if choice == "claude"
+        else (FallbackClient(gemini(), claude(), quota_errors=quota_errors))
+    )

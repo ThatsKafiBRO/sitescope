@@ -27,7 +27,7 @@ DAY = 24 * 60 * MINUTE
 _QUOTA_CODE = 429
 _QUOTA_STATUS = "RESOURCE_EXHAUSTED"
 
-# Shown to the user as the reason the AI rules were left out.
+# The message of QuotaExhausted; the AI rules say the same to the user.
 QUOTA_EXPLANATION = (
     "Gemini'nin ücretsiz kotası doldu; AI kuralları bu denetimde uygulanamadı."
 )
@@ -131,8 +131,12 @@ class QuotaTrackedClient:
         return answer
 
 
-async def run_or_skip[T: BaseModel](client: LLMClient, task: LLMTask[T]) -> T | None:
+async def run_or_skip[T: BaseModel](
+    client: LLMClient, task: LLMTask[T], why: list[str] | None = None
+) -> T | None:
     """The task's answer, or None when there is no AI answer.
+
+    ``why`` collects the reason of each skipped call: "quota" or "no_service".
 
     None leaves the task's rules without a result, which scores as not applicable, so
     the audit goes on with the code rules.
@@ -140,6 +144,9 @@ async def run_or_skip[T: BaseModel](client: LLMClient, task: LLMTask[T]) -> T | 
     try:
         return await client.run(task)
     except LLMUnavailable as error:
+        if why is not None:
+            spent = isinstance(error, QuotaExhausted) or is_quota_error(error)
+            why.append("quota" if spent else "no_service")
         # Class names and the provider's error code only: the messages may quote
         # page text.
         cause = error.__cause__

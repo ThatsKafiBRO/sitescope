@@ -100,14 +100,13 @@ async def review_pages(
         if text is not None:
             texts.append((number, text))
     answered = False
-    skipped = False  # a call was made and came back without an answer
+    skipped: list[str] = []  # why each call that came back without an answer did
     for start in range(0, len(texts), group_pages):
         group = texts[start : start + group_pages]
         task = content_review.build_group_task(
             ContentReviewGroupInput(pages=[text for _, text in group])
         )
-        content = await run_or_skip(client, task)
-        skipped = skipped or content is None
+        content = await run_or_skip(client, task, skipped)
         # Told apart by position only: a review too few or too many fits no page.
         if content is None or len(content.reviews) != len(group):
             continue
@@ -118,15 +117,15 @@ async def review_pages(
     every = [image for of_page in images for image in of_page]
     if every:
         alts = await run_or_skip(
-            client, alt_review.build_task(AltReviewInput(images=every))
+            client, alt_review.build_task(AltReviewInput(images=every)), skipped
         )
-        skipped = skipped or alts is None
     else:
         # Nothing to judge costs no call, but only a working AI may say "all fine".
         alts = AltReviewOutput(reviews=[]) if answered else None
     if skipped:
         # A client that is off says why itself; any other was asked and failed.
-        why = getattr(client, "skip_reason", "no_service")
+        asked = "quota" if "quota" in skipped else "no_service"
+        why = getattr(client, "skip_reason", asked)
         for answer in answers:
             answer[NO_ANSWER] = why
     if alts is None:
