@@ -271,3 +271,33 @@ async def test_run_or_skip_returns_the_answer_when_the_ai_works(
 
     assert answer is not None
     assert answer.text == "ok"
+
+
+async def test_a_skipped_task_logs_the_cause_class_and_code_but_no_message(
+    recordings: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Wrapping:
+        async def run[T: BaseModel](self, task: LLMTask[T]) -> T:
+            try:
+                raise ProviderError(400, "INVALID_ARGUMENT: Gizli sayfa metni")
+            except ProviderError as error:
+                raise LLMUnavailable("no answer: Gizli sayfa metni") from error
+
+    with caplog.at_level("WARNING"):
+        assert await run_or_skip(Wrapping(), _task()) is None
+
+    assert "reason=LLMUnavailable cause=ProviderError code=400" in caplog.text
+    assert "Gizli" not in caplog.text
+
+
+async def test_a_skipped_task_without_a_cause_logs_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Off:
+        async def run[T: BaseModel](self, task: LLMTask[T]) -> T:
+            raise LLMUnavailable("off")
+
+    with caplog.at_level("WARNING"):
+        assert await run_or_skip(Off(), _task()) is None
+
+    assert "reason=LLMUnavailable cause=None code=None" in caplog.text

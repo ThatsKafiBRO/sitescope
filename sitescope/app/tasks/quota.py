@@ -140,7 +140,15 @@ async def run_or_skip[T: BaseModel](client: LLMClient, task: LLMTask[T]) -> T | 
     try:
         return await client.run(task)
     except LLMUnavailable as error:
+        # Class names and the provider's error code only: the messages may quote
+        # page text.
+        cause = error.__cause__
+        code = getattr(cause, "code", None)
         logger.warning(
-            "AI task skipped: task=%s reason=%s", task.name, type(error).__name__
+            "AI task skipped: task=%s reason=%s cause=%s code=%s",
+            task.name,
+            type(error).__name__,
+            type(cause).__name__ if cause else None,
+            code if isinstance(code, int) else None,
         )
         return None
