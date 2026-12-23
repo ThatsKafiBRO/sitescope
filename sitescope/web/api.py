@@ -285,10 +285,12 @@ class Audits(Protocol):
         url: str,
         categories: list[Category],
         user_id: str | None = None,
+        max_pages: int | None = None,
         *,
         model: ModelChoice = "auto",
     ) -> list[str]:
-        """Put the two linked audits of both views in line; their ids, mobile first."""
+        """Put the two linked audits of both views in line; their ids, mobile first.
+        ``max_pages`` as in start, for each of the two."""
         ...
 
     def status(self, audit_id: str) -> AuditStatus | None:
@@ -316,6 +318,8 @@ class Views:
 
     history: Callable[[str, Request], Awaitable[SiteHistory]]  # by host
     batch: Callable[[str, Request], Awaitable[BatchView]]  # by batch id
+    # What the endpoint does for a request, and the page count the form asks for.
+    start: Callable[[AuditStart, Request, int | None], Awaitable[AuditView]]
 
 
 def add_api(
@@ -372,8 +376,11 @@ def add_api(
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/api/audits", status_code=202)
-    async def start_audit(request: AuditStart, http: Request) -> AuditView:
+    async def start(
+        request: AuditStart, http: Request, max_pages: int | None = None
+    ) -> AuditView:
+        """Start what the request asks for; the endpoint and the home page form
+        share it. ``max_pages`` is the page count the form asked for."""
         try:
             site = normalize(request.url)
         except ValueError as error:
@@ -389,8 +396,8 @@ def add_api(
             if user is None:
                 raise HTTPException(status_code=401, detail=_MODEL_NEEDS_SIGN_IN)
             raise HTTPException(status_code=403, detail=MODEL_NOT_OPEN)
-        # The line's own default is not named, so a line without the choice still fits.
-        model: dict[str, ModelChoice] = {} if chosen == "auto" else {"model": chosen}
+        # The line's own defaults are not named, so a line without them still fits.
+        pages = () if max_pages is None else (max_pages,)
         if admit is not None:
             # Not the forwarded headers: a client can write them itself.
             address = http.client.host if http.client else "unknown"
@@ -398,24 +405,31 @@ def add_api(
             await admit(user, site.host, address)
         owner = user.id if user else None
         if request.viewport == "both":
-            ids = await audits.start_both(
-                request.url, request.categories, owner, **model
+            both = (
+                audits.start_both
+                if chosen == "auto"
+                else partial(audits.start_both, model=chosen)
             )
+            ids = await both(request.url, request.categories, owner, *pages)
         else:
             single = AuditRequest(
                 url=request.url,
                 categories=request.categories,
                 viewport=request.viewport,
             )
-            start = (
+            one = (
                 audits.start
                 if chosen == "auto"
                 else partial(audits.start, model=chosen)
             )
-            ids = [await start(single, owner)]
+            ids = [await one(single, owner, *pages)]
         owners.update(dict.fromkeys(ids, owner))
         started = await view(ids[0])
         return started.model_copy(update={"linked": tuple(ids[1:])})
+
+    @app.post("/api/audits", status_code=202)
+    async def start_audit(request: AuditStart, http: Request) -> AuditView:
+        return await start(request, http)
 
     @app.get("/api/audits/{audit_id}")
     async def get_audit(audit_id: str) -> AuditView:
@@ -626,4 +640,4 @@ def add_api(
         )
         return response
 
-    return Views(history=site_history, batch=batch_view)
+    return Views(history=site_history, batch=batch_view, start=start)

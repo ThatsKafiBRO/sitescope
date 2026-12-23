@@ -26,7 +26,10 @@
   <h2 class="text-base font-bold">✕ Form gönderilemedi</h2>
   <ul class="mt-1">
     {% for field, message in errors.items() %}
-    <li><a class="inline-flex min-h-11 items-center underline" href="#{{ field if field in ('url', 'pages', 'model') else field ~ '-grup' }}">{{ message }}</a></li>
+    {# A refused start belongs to no field. #}
+    {% if field == "form" %}<li class="flex min-h-11 items-center">{{ message }}</li>
+    {% else %}<li><a class="inline-flex min-h-11 items-center underline" href="#{{ field if field in ('url', 'pages', 'model') else field ~ '-grup' }}">{{ message }}</a></li>
+    {% endif %}
     {% endfor %}
   </ul>
 </div>

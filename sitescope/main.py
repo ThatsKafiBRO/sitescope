@@ -66,7 +66,7 @@ from sitescope.ports.llm import LLMClient
 from sitescope.ports.mailer import Mailer
 from sitescope.ports.perflab import PerfLab
 from sitescope.ports.storage import AccessLevel, Storage, User
-from sitescope.web.api import AuditStatus, ModelChoice, Reports, add_api
+from sitescope.web.api import AuditStart, AuditStatus, ModelChoice, Reports, add_api
 from sitescope.web.auth import OAuthApp, add_auth, current_user
 from sitescope.web.events import AuditEvents, add_events
 from sitescope.web.pages import AccountPages, AuditChoices, AuditForm, add_pages
@@ -312,12 +312,13 @@ class AuditLine:
         url: str,
         categories: list[Category],
         user_id: str | None = None,
+        max_pages: int | None = None,
         *,
         model: ModelChoice = "auto",
     ) -> list[str]:
         group = linked_audits(url, categories, "both")
         return [
-            await self.start(request, user_id, model=model)
+            await self.start(request, user_id, max_pages, model=model)
             for request in group.requests
         ]
 
@@ -771,27 +772,20 @@ def build_app(
     views = add_api(app, line, storage, events, admit, level_of, reports)
     add_events(app, events)
 
-    async def start_from_form(choices: AuditChoices, request: Request) -> str:
-        if choices.viewport == "both":
-            # The line runs one view for each audit; the form offers both to members only.
-            raise HTTPException(
-                status_code=422, detail="İki görünüm birden henüz başlatılamıyor."
-            )
-        user = current_user(request)
-        address = request.client.host if request.client else "unknown"
-        await admit(user, normalize(choices.url).host, address)
-        # shortcut: the endpoints do not learn who started an audit here, so a visitor
-        # cannot delete it with its id; share their start once sign-in is wired.
-        return await line.start(
-            AuditRequest(
+    async def start_from_form(choices: AuditChoices, request: Request) -> list[str]:
+        # The endpoint's own start: the same checks, quota and ownership, and both
+        # views as its two linked audits.
+        started = await views.start(
+            AuditStart(
                 url=choices.url,
                 categories=choices.categories,
                 viewport=choices.viewport,
+                model=choices.model,
             ),
-            user.id if user else None,
+            request,
             choices.pages,
-            model=choices.model,  # the form refused a choice the account lacks
         )
+        return [started.id, *started.linked]
 
     def account_level(request: Request) -> AccessLevel | None:
         return level_of(current_user(request))

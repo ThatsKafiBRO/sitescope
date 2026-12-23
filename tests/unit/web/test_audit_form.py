@@ -20,9 +20,9 @@ class _Started:
     def __init__(self) -> None:
         self.choices: list[AuditChoices] = []
 
-    async def __call__(self, choices: AuditChoices, request: Request) -> str:
+    async def __call__(self, choices: AuditChoices, request: Request) -> list[str]:
         self.choices.append(choices)
-        return "yeni-kimlik"
+        return ["yeni-kimlik"]
 
 
 def _client(

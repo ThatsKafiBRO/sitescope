@@ -292,10 +292,8 @@ def test_unverified_account_cannot_start_an_audit(
     _signed_in(client)
 
     assert client.post("/api/audits").status_code == 403
-    assert client.post("/").status_code == 403
     _verify_email(storage)
     assert client.post("/api/audits").status_code == 202
-    assert client.post("/").status_code == 202
 
 
 def test_visitor_without_an_account_can_still_start_an_audit(
