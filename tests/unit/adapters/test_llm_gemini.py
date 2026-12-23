@@ -1,6 +1,6 @@
 """GeminiClient: schema-fitting answers and error classes, with the SDK client faked.
 
-The one test that calls the real model is marked live and never runs in CI.
+The tests that call the real model are marked live and never run in CI.
 """
 
 import asyncio
@@ -18,6 +18,7 @@ from sitescope.adapters.llm.gemini import (
     QuotaExceeded,
     Unreachable,
 )
+from sitescope.app.tasks import alt_review, content_review, fix_plan
 from sitescope.app.tasks.content_review import (
     ContentReviewInput,
     ContentReviewOutput,
@@ -25,7 +26,7 @@ from sitescope.app.tasks.content_review import (
 )
 from sitescope.app.tasks.quota import is_quota_error
 from sitescope.config import Settings
-from sitescope.ports.llm import LLMClient, LLMUnavailable
+from sitescope.ports.llm import LLMClient, LLMTask, LLMUnavailable
 
 # A hand-written recorded answer of the content_review task.
 RECORDED = Path("tests/fixtures/llm/content_review/af133ef525bf1a97.json").read_text(
@@ -94,7 +95,9 @@ async def test_request_asks_for_json_in_the_task_schema() -> None:
     config = call["config"]
     assert config.system_instruction == TASK.system
     assert config.response_mime_type == "application/json"
-    assert config.response_schema is ContentReviewOutput
+    # Plain JSON Schema: the API refuses the SDK's conversion of these models.
+    assert config.response_json_schema == ContentReviewOutput.model_json_schema()
+    assert config.response_schema is None
 
 
 async def test_usage_is_reported_for_the_cost_and_quota_bookkeeping() -> None:
@@ -164,9 +167,55 @@ async def test_error_message_does_not_quote_page_content() -> None:
     assert "not json" not in str(raised.value)
 
 
+# The three calls an audit makes, with the product's own output models.
+LIVE_TASKS: list[LLMTask[Any]] = [
+    content_review.build_group_task(
+        content_review.ContentReviewGroupInput(
+            pages=[
+                ContentReviewInput(
+                    url="https://example.com/",
+                    text="Bu sayfa ürünlerimizi tanıtır. Teslimat iki iş günü sürer.",
+                ),
+                ContentReviewInput(
+                    url="https://example.com/iletisim",
+                    text="Bize hafta içi 09.00 ile 18.00 arasında ulaşabilirsiniz.",
+                ),
+            ]
+        )
+    ),
+    alt_review.build_task(
+        alt_review.AltReviewInput(
+            images=[
+                alt_review.ImageAlt(
+                    file_name="ekip.jpg",
+                    alt="resim",
+                    context="Ekibimiz beş kişiden oluşur.",
+                )
+            ]
+        )
+    ),
+    fix_plan.build_task(
+        fix_plan.FixPlanInput(
+            findings=[
+                fix_plan.LostFinding(
+                    rule_id="A1",
+                    rule_title="Metin alternatifi",
+                    points_lost=2,
+                    page_url="https://example.com/",
+                    message="Görselin metin alternatifi yok.",
+                    snippet='<img src="ekip.jpg">',
+                )
+            ],
+            pages_without_description=[],
+        )
+    ),
+]
+
+
 @pytest.mark.live
-async def test_live_gemini_answer_fits_the_schema(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("task", LIVE_TASKS, ids=["content_group", "alt", "fix_plan"])
+async def test_live_gemini_answers_each_task_of_an_audit(
+    task: LLMTask[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = Settings()
     key = settings.gemini_api_key.get_secret_value()
@@ -174,15 +223,9 @@ async def test_live_gemini_answer_fits_the_schema(
         pytest.skip("SITESCOPE_GEMINI_API_KEY is not set")
     monkeypatch.undo()  # the real SDK client
     client = GeminiClient(key, settings.gemini_model, settings.llm_timeout_seconds)
-    task = build_task(
-        ContentReviewInput(
-            url="https://example.com/",
-            text="Bu sayfa ürünlerimizi tanıtır. Teslimat iki iş günü içinde yapılır.",
-        )
-    )
 
-    review = await client.run(task)
+    answer = await client.run(task)
 
-    assert isinstance(review, ContentReviewOutput)
+    assert isinstance(answer, task.output_model)
     assert client.last_usage is not None
     assert client.last_usage[0] == settings.gemini_model

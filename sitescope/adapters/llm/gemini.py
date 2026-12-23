@@ -51,7 +51,9 @@ class GeminiClient:
                     config=types.GenerateContentConfig(
                         system_instruction=task.system,
                         response_mime_type="application/json",
-                        response_schema=task.output_model,
+                        # As JSON Schema: the SDK's own conversion of a model
+                        # that forbids extra keys is refused by the API with 400.
+                        response_json_schema=task.output_model.model_json_schema(),
                     ),
                 )
         except errors.APIError as error:
