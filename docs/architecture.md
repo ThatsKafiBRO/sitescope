@@ -483,7 +483,7 @@ Heroku öğrenci kredisi bu tasarıma yetmez: krediyle alınabilen Basic dyno 0,
 
 Süre kuralları (C1 ve C2) PageSpeed cevabı geldikçe eklenir; bu çoğu zaman kartın geri kalanından sonra olur. "İki görünüm birden" bütün süreleri ikiye katlar.
 
-Ölçülen değerler ve ölçüm yöntemi [README'nin "Hız" bölümündedir](../README.md#hız): TODO (Y86: yayındaki servis henüz ölçülmedi; değerler gelince bu tabloya ve "Açık konular"daki ilk varsayıma işlenecek).
+Ölçülen değerler ve ölçüm yöntemi [README'nin "Speed" bölümündedir](../README.md#speed): TODO (Y86: yayındaki servis henüz ölçülmedi; değerler gelince bu tabloya ve "Açık konular"daki ilk varsayıma işlenecek).
 
 ## İşletim ayrıntıları
 

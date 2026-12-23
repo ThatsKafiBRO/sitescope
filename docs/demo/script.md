@@ -38,11 +38,11 @@ Ekranı tek kişi kullanır (Mürsel); anlatan kişi değiştikçe bilgisayar de
 | 8:00–9:30 | Mürsel | Hesaplar: üç giriş yöntemi, e-posta doğrulama, hesap ve kota ekranı. **Rol 5 sorusu** | Giriş sayfası, giriş, hesap sayfası |
 | 9:30–12:00 | Melih | Üye olarak sonuç: E1, E2, E4 ve düzeltme planı; model seçimi ve yedekleme; PDF ve Markdown rapor; uyum ölçümü. **Rol 4 sorusu** | 2 numaralı sitenin önbellekteki sonucu, düzeltme planı, `report.pdf` |
 | 12:00–13:30 | Mürsel, Duhan | Trend ve çoklu site karşılaştırması (erişimli hesap); komut satırı aracı aynı çekirdeği kullanır | `/sites/<alan adı>`, karşılaştırma sayfası; terminalde `sitescope audit` |
-| 13:30–15:00 | Duhan | Yayın (Cloud Run, Cloud SQL), testler ve CI, bilinen sınırlar, sekiz dilimlik yapım sırası | README "Yöntem ve sınırlar", depo sayfası |
+| 13:30–15:00 | Duhan | Yayın (Cloud Run, Cloud SQL), testler ve CI, bilinen sınırlar, sekiz dilimlik yapım sırası | README "Method and limits", depo sayfası |
 | Sonrası | Hepsi | Sorular: her üye kendi rolünün sorusunu yanıtlar | – |
 
 Söylenmeyecek şeyler: ölçülmemiş hız, bellek, maliyet ve uyum oranı. Bu değerler README'de `TODO` ise sunumda da
-"henüz ölçülmedi" denir; README'nin [Sınırlar](../../README.md#sınırlar) bölümünde yazan eksikler sorulursa olduğu gibi anlatılır.
+"henüz ölçülmedi" denir; README'nin [Limits](../../README.md#limits) bölümünde yazan eksikler sorulursa olduğu gibi anlatılır.
 
 ## Rol soruları ve cevapları
 
