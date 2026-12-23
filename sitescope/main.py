@@ -246,13 +246,13 @@ class AuditLine:
     # The timing service; without it the timing rules stay unmeasured.
     perflab: PerfLab | None = None
     # The AI client of an account (None: a visitor); without it no audit has AI.
-    # shortcut: the result cache does not tell an audit with AI from one without, so
-    # within the hour either may answer the other; add the client to the cache key
-    # when the AI step gets its own place in the line.
     # The second argument is the model the audit asked for.
     llm_for: Callable[[User | None, ModelChoice], LLMClient] = lambda user, model: (
         OffClient()
     )
+    # The models that may answer that client's calls, "" without AI: the result
+    # cache keeps an audit with AI apart from one without, and model from model.
+    ai_for: Callable[[User | None, ModelChoice], str] = lambda user, model: ""
     jobs: JobManager = field(default_factory=JobManager)
     # Groups whose first audit noted the crawl; the second one is the same crawl.
     _crawling: set[str] = field(default_factory=set)
@@ -303,6 +303,7 @@ class AuditLine:
                 pages,
                 time_limit,
                 self.llm_for(user, model),
+                self.ai_for(user, model),
             ),
             pages=pages,
         )
@@ -361,6 +362,7 @@ class AuditLine:
         max_pages: int,
         time_limit: float | None,
         llm: LLMClient,
+        ai: str = "",
     ) -> None:
         publish = partial(self.events.publish, audit_id)
         try:
@@ -372,7 +374,7 @@ class AuditLine:
             # A list kept for another start address of the site is not this audit's.
             previous = kept if kept and kept[0] == asked.start_url else None
             result = await self._audit(
-                request, publish, max_pages, time_limit, llm, previous
+                request, publish, max_pages, time_limit, llm, previous, ai
             )
             publish("step", {"step": "save"})
             await self.storage.save_audit(audit_id, user_id, result)
@@ -398,6 +400,7 @@ class AuditLine:
         time_limit: float | None,
         llm: LLMClient,
         previous: list[str] | None = None,
+        ai: str = "",
     ) -> AuditResult:
         # Before anything is fetched: a site crawled a moment ago is left alone.
         # The two linked audits of both views are one crawl; the line runs them in
@@ -414,6 +417,7 @@ class AuditLine:
             viewport=request.viewport,
             profile=versions["profile"],
             engine=versions["engine"],
+            ai=ai,
         )
         group = request.group_id
         if group in self._crawling:
@@ -477,7 +481,7 @@ class AuditLine:
             audit.pages,
             audit.site_results,
         )
-        self._cache.put(result, results)
+        self._cache.put(result, results, ai)
         return result
 
     def _publish_page(
@@ -744,6 +748,17 @@ def build_app(
             return OffClient("signed_out")
         return clients[level, model]
 
+    def ai_for(user: User | None, model: ModelChoice = "auto") -> str:
+        if isinstance(llm_for(user, model), OffClient):
+            return ""
+        # A client given by a test is named like the model it stands in for.
+        picked = settings.llm if model == "auto" else model
+        if picked == "gemini" or quotas.level(user) != "privileged":
+            return settings.gemini_model
+        if picked == "claude":
+            return settings.claude_model
+        return f"{settings.gemini_model}+{settings.claude_model}"
+
     def level_of(user: User | None) -> AccessLevel | None:
         level = quotas.level(user)
         return None if level == "anonymous" else level
@@ -767,6 +782,7 @@ def build_app(
         ),
         limits=partial(audit_limits, settings, quotas),
         llm_for=llm_for,
+        ai_for=ai_for,
     )
 
     async def admit(user: User | None, host: str, ip: str) -> None:

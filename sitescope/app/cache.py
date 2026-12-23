@@ -1,7 +1,8 @@
 """Result cache: the same choices within one hour get the stored result back.
 
 A result made with a wider scope also answers a narrower request, filtered down to the
-requested categories; a narrow result never answers a wider request.
+requested categories; a narrow result never answers a wider request. A result made
+without AI never answers an audit with AI, nor one model's result another's.
 """
 
 from collections.abc import Callable, Sequence
@@ -30,9 +31,11 @@ class CacheKey:
     viewport: Viewport
     profile: str
     engine: str
+    # The models that may answer the audit's AI calls; "" for an audit without AI.
+    ai: str = ""
 
     @classmethod
-    def of(cls, result: AuditResult) -> "CacheKey":
+    def of(cls, result: AuditResult, ai: str = "") -> "CacheKey":
         return cls(
             host=result.site.host,
             pages=tuple(result.plan.pages),
@@ -40,6 +43,7 @@ class CacheKey:
             viewport=result.request.viewport,
             profile=result.versions["profile"],
             engine=result.versions["engine"],
+            ai=ai,
         )
 
 
@@ -69,11 +73,14 @@ class AuditCache:
         self._clock = clock
         self._entries: dict[CacheKey, _Entry] = {}
 
-    def put(self, result: AuditResult, rule_results: Sequence[RuleResult]) -> None:
-        """Store a finished audit with the rule results its score card was built from."""
+    def put(
+        self, result: AuditResult, rule_results: Sequence[RuleResult], ai: str = ""
+    ) -> None:
+        """Store a finished audit with the rule results its score card was built from;
+        ``ai`` as in the key."""
         now = self._clock()
         self._entries = {k: e for k, e in self._entries.items() if self._fresh(e, now)}
-        self._entries[CacheKey.of(result)] = _Entry(now, result, rule_results)
+        self._entries[CacheKey.of(result, ai)] = _Entry(now, result, rule_results)
 
     def get(self, key: CacheKey) -> AuditResult | None:
         """A fresh result for the key, cut down to its categories; None to audit anew."""

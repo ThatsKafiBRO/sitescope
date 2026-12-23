@@ -1,6 +1,7 @@
 """The result cache, and scope and viewport in the audit line."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -328,3 +329,16 @@ async def test_links_are_checked_before_the_site_rules() -> None:
 
     assert Seen.link_checks == [LinkCheck(url=HOME, status=200)]
     assert lab.calls == []
+
+
+def test_a_result_without_ai_does_not_answer_an_audit_with_ai() -> None:
+    cache = AuditCache(PROFILE, clock=Clock())
+    result, rule_results = _audit(["A"])
+    cache.put(result, rule_results)  # a visitor's audit
+
+    assert cache.get(replace(_key(["A"]), ai="model-a")) is None
+
+    cache.put(result, rule_results, "model-a")
+    assert cache.get(replace(_key(["A"]), ai="model-a")) == result
+    assert cache.get(replace(_key(["A"]), ai="model-b")) is None
+    assert cache.get(_key(["A"])) == result
